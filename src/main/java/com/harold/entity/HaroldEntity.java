@@ -3,7 +3,6 @@ package com.harold.entity;
 import com.harold.brain.HaroldBrain;
 import com.harold.brain.HaroldManager;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -12,6 +11,7 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -26,20 +26,29 @@ import org.jetbrains.annotations.Nullable;
 import java.util.UUID;
 
 /**
- * Гарольд. Тело — модель игрока со скином котёнка (масштаб 0.8),
- * мозги — HaroldBrain + цели движения.
+ * Гарольд. Тело — модель игрока со скином котёнка (масштаб 0.8), без ника над головой.
+ * Не умирает: при смертельном уроне падает в отключку — лежит, его нельзя толкать,
+ * очнётся после трёх ударов игрока.
  */
 public class HaroldEntity extends PathfinderMob {
     private static final EntityDataAccessor<Boolean> SITTING =
             SynchedEntityData.defineId(HaroldEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Boolean> KNOCKED =
+            SynchedEntityData.defineId(HaroldEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Integer> ANIM =
+            SynchedEntityData.defineId(HaroldEntity.class, EntityDataSerializers.INT);
+
+    /** Анимации рук/головы (рисует HaroldModel). */
+    public static final int ANIM_NONE = 0, ANIM_GROOM = 1, ANIM_STRETCH = 2, ANIM_BEG = 3, ANIM_WAVE = 4,
+            ANIM_HISS = 5, ANIM_STALK = 6, ANIM_HAPPY = 7, ANIM_FLINCH = 8, ANIM_SNIFF = 9, ANIM_YAWN = 10;
 
     @Nullable private UUID ownerId;
     public final HaroldBrain brain = new HaroldBrain(this);
+    private int animTicks;
 
     public HaroldEntity(EntityType<? extends PathfinderMob> type, Level level) {
         super(type, level);
         this.setPersistenceRequired();
-        this.setCustomName(Component.literal("Гарольд"));
         this.setDropChance(EquipmentSlot.MAINHAND, 0.0f);
         if (this.getNavigation() instanceof GroundPathNavigation nav) {
             nav.setCanOpenDoors(true);
@@ -61,6 +70,8 @@ public class HaroldEntity extends PathfinderMob {
     protected void defineSynchedData(SynchedEntityData.Builder builder) {
         super.defineSynchedData(builder);
         builder.define(SITTING, false);
+        builder.define(KNOCKED, false);
+        builder.define(ANIM, ANIM_NONE);
     }
 
     @Override
@@ -89,64 +100,163 @@ public class HaroldEntity extends PathfinderMob {
         return this.getServer().getPlayerList().getPlayer(ownerId);
     }
 
-    // ---------- позы ----------
+    // ---------- позы и анимации ----------
     public boolean isSitting() {
         return this.entityData.get(SITTING);
     }
 
     public void setSitting(boolean sitting) {
-        this.entityData.set(SITTING, sitting);
+        if (isSitting() != sitting) this.entityData.set(SITTING, sitting);
+    }
+
+    public boolean isKnocked() {
+        return this.entityData.get(KNOCKED);
+    }
+
+    public void setKnocked(boolean knocked) {
+        this.entityData.set(KNOCKED, knocked);
+        if (knocked) {
+            setSitting(false);
+            setShiftKeyDown(false);
+            setPose(Pose.SLEEPING);
+            setAnim(ANIM_NONE, 0);
+        } else if (getPose() == Pose.SLEEPING) {
+            setPose(Pose.STANDING);
+        }
+    }
+
+    public int getAnim() {
+        return this.entityData.get(ANIM);
+    }
+
+    public void setAnim(int anim, int ticks) {
+        if (getAnim() != anim) this.entityData.set(ANIM, anim);
+        this.animTicks = ticks;
     }
 
     public void setCrouch(boolean crouch) {
         if (this.getPose() == Pose.SLEEPING) return;
-        this.setPose(crouch ? Pose.CROUCHING : Pose.STANDING);
+        Pose want = crouch ? Pose.CROUCHING : Pose.STANDING;
+        if (getPose() != want) this.setPose(want);
         this.setShiftKeyDown(crouch);
     }
 
     public void setNapping(boolean nap) {
+        if (isKnocked()) return;
         if (nap) {
             this.setSitting(false);
             this.setShiftKeyDown(false);
-            this.setPose(Pose.SLEEPING);
+            if (getPose() != Pose.SLEEPING) this.setPose(Pose.SLEEPING);
         } else if (this.getPose() == Pose.SLEEPING) {
             this.setPose(Pose.STANDING);
         }
     }
 
     public boolean isNapping() {
-        return this.getPose() == Pose.SLEEPING;
+        return this.getPose() == Pose.SLEEPING && !isKnocked();
     }
 
-    /** Встать в обычную позу. */
+    /** Встать в обычную позу (сразу, без задержек). */
     public void standUp() {
-        if (isSitting()) setSitting(false);
+        if (isKnocked()) return;
+        setSitting(false);
         if (getPose() != Pose.STANDING) setPose(Pose.STANDING);
         if (isShiftKeyDown()) setShiftKeyDown(false);
+    }
+
+    // ---------- без ника ----------
+    @Override
+    public boolean shouldShowName() {
+        return false;
     }
 
     // ---------- жизнь ----------
     @Override
     public void tick() {
         super.tick();
-        if (!this.level().isClientSide) {
-            if (this.isDeadOrDying()) return;
-            if (!HaroldManager.validate(this)) return;
-            brain.tick();
+        if (this.level().isClientSide) return;
+        if (this.isDeadOrDying()) return;
+        if (!HaroldManager.validate(this)) return;
+        if (animTicks > 0 && --animTicks == 0) setAnim(ANIM_NONE, 0);
+        if (isKnocked()) {
+            clearFire();
+            if (getY() < level().getMinBuildHeight() - 8) {
+                // упал в пустоту в отключке — переносим к хозяину, там и будет лежать
+                ServerPlayer owner = getOwnerPlayer();
+                if (owner != null && owner.level() == level()) {
+                    var spot = HaroldManager.findSafeSpot(level(), owner.blockPosition(), 1, 3);
+                    var pos = spot != null ? spot : owner.position();
+                    teleportTo(pos.x, pos.y, pos.z);
+                }
+            }
+            setDeltaMovement(0, Math.min(0, getDeltaMovement().y), 0);
+            getNavigation().stop();
+            setTarget(null);
+            if (getPose() != Pose.SLEEPING) setPose(Pose.SLEEPING);
+            brain.tickKnocked();
+            return;
         }
+        brain.tick();
+    }
+
+    /** В отключке ИИ не работает вообще. */
+    @Override
+    protected boolean isImmobile() {
+        return isKnocked() || super.isImmobile();
+    }
+
+    @Override
+    public boolean isPushable() {
+        return !isKnocked() && super.isPushable();
+    }
+
+    @Override
+    public boolean isPushedByFluid() {
+        return !isKnocked();
+    }
+
+    @Override
+    public void push(Entity entity) {
+        if (isKnocked()) return;
+        super.push(entity);
+        if (!this.level().isClientSide && entity instanceof Player p) brain.onPushed(p);
+    }
+
+    @Override
+    protected void doPush(Entity entity) {
+        if (isKnocked()) return;
+        super.doPush(entity);
+        if (!this.level().isClientSide && entity instanceof Player p) brain.onPushed(p);
+    }
+
+    @Override
+    public void knockback(double strength, double x, double z) {
+        if (isKnocked()) return;
+        super.knockback(strength, x, z);
     }
 
     @Override
     public boolean hurt(DamageSource source, float amount) {
         if (this.level().isClientSide) return super.hurt(source, amount);
+
+        if (isKnocked()) {
+            if (source.is(DamageTypes.GENERIC_KILL)) {
+                setKnocked(false);
+                return super.hurt(source, amount);
+            }
+            if (source.getEntity() instanceof ServerPlayer p) {
+                brain.onKnockedHit(p, source);
+            }
+            return false;
+        }
+
         if (source.getEntity() instanceof Player) {
-            // игрок не убьёт его с двух ударов — он котёнок, а не моб для фарма
+            // игрок не "убьёт" его с двух ударов — он котёнок, а не моб для фарма
             amount = Math.min(amount, 2.0f);
         }
-        boolean wasNapping = isNapping();
         boolean result = super.hurt(source, amount);
-        if (result) {
-            if (wasNapping || isSitting()) standUp();
+        if (result && !isKnocked() && isAlive()) {
+            standUp();
             brain.onHurt(source, amount);
         }
         return result;
@@ -157,8 +267,19 @@ public class HaroldEntity extends PathfinderMob {
         return false; // коты приземляются на лапы
     }
 
+    /** Вместо смерти — отключка. По-настоящему умирает только от /kill. */
     @Override
     public void die(DamageSource source) {
+        if (!this.level().isClientSide && !source.is(DamageTypes.GENERIC_KILL)) {
+            this.setHealth(1.0f);
+            this.deathTime = 0;
+            if (source.is(DamageTypes.FELL_OUT_OF_WORLD)) {
+                ServerPlayer owner = getOwnerPlayer();
+                if (owner != null) HaroldManager.teleportNear(this, owner, true);
+            }
+            brain.onKnockedOut(source);
+            return;
+        }
         if (!this.level().isClientSide) brain.onDeath(source);
         super.die(source);
     }
@@ -168,7 +289,8 @@ public class HaroldEntity extends PathfinderMob {
         if (hand != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
         if (this.level().isClientSide) return InteractionResult.SUCCESS;
         if (player instanceof ServerPlayer sp) {
-            brain.onInteract(sp, player.getItemInHand(hand));
+            if (isKnocked()) brain.onKnockedInteract(sp);
+            else brain.onInteract(sp, player.getItemInHand(hand));
         }
         return InteractionResult.SUCCESS;
     }
@@ -190,25 +312,23 @@ public class HaroldEntity extends PathfinderMob {
         return false;
     }
 
-    @Override
-    public boolean isPushedByFluid() {
-        return true;
-    }
-
     // ---------- сохранение ----------
     @Override
     public void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
         if (ownerId != null) tag.putUUID("HaroldOwner", ownerId);
         tag.putBoolean("HaroldSitting", isSitting());
+        tag.putBoolean("HaroldKnocked", isKnocked());
         brain.save(tag);
     }
 
     @Override
     public void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
+        this.setCustomName(null); // старые сохранения могли быть с ником
         if (tag.hasUUID("HaroldOwner")) ownerId = tag.getUUID("HaroldOwner");
         setSitting(tag.getBoolean("HaroldSitting"));
+        if (tag.getBoolean("HaroldKnocked")) setKnocked(true);
         brain.load(tag);
     }
 }

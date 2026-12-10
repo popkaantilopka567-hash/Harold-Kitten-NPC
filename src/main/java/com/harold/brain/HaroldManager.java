@@ -121,6 +121,8 @@ public final class HaroldManager {
         }
         h.setUUID(UUID.randomUUID());
         h.setOwnerId(player.getUUID());
+        h.setCustomName(null);
+        h.setKnocked(false);
         if (h.getHealth() < 10f) h.setHealth(Math.max(10f, h.getMaxHealth() * 0.6f));
         h.brain.stay = false;
         h.standUp();
@@ -141,6 +143,7 @@ public final class HaroldManager {
             pr.remember("met", "", h.brain.day());
             HaroldMemory.get(p.server).setDirty();
             Talk.say(h, "greet.first", Talk.P.URGENT);
+            h.brain.request(HaroldBrain.Act.WAVE, 40);
             schedule(110, () -> Talk.say(h, "greet.first2", Talk.P.REPLY));
             schedule(230, () -> Talk.say(h, "greet.first3", Talk.P.REPLY));
             return;
@@ -159,6 +162,9 @@ public final class HaroldManager {
         else if (pr.lastLeftAtNight) g = "greet.back.night";
         else g = "greet.back";
 
+        if (!g.equals("greet.back.hit") && !g.equals("greet.back.killed") && !g.equals("greet.back.sulk")) {
+            h.brain.request(HaroldBrain.Act.WAVE, 40);
+        }
         long days = away / (24L * 3600 * 1000);
         String cause = WorldWatcher.causeText(pr.lastDeathCause);
         Talk.say(h, g, Talk.P.URGENT, "n", String.valueOf(pr.lastHits), "days", String.valueOf(Math.max(1, days)), "cause", cause);
@@ -185,6 +191,10 @@ public final class HaroldManager {
 
     public static void onCall(ServerPlayer p) {
         HaroldEntity h = get(p);
+        if (h != null && h.isKnocked()) {
+            p.displayClientMessage(net.minecraft.network.chat.Component.literal("Гарольд в отключке. Ударь его 3 раза, чтобы очнулся"), true);
+            return;
+        }
         if (h == null) {
             if (RESPAWN_AT.containsKey(p.getUUID())) {
                 p.displayClientMessage(net.minecraft.network.chat.Component.literal("Гарольд ещё приходит в себя..."), true);
@@ -234,7 +244,7 @@ public final class HaroldManager {
         }
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             HaroldEntity h = get(p);
-            if (h != null) WorldWatcher.tickFast(p, h, p.level().getGameTime());
+            if (h != null && !h.isKnocked()) WorldWatcher.tickFast(p, h, p.level().getGameTime());
         }
         if (tick % 20 != 0) return;
 
@@ -268,6 +278,8 @@ public final class HaroldManager {
                 // активный, но выгружен (остался сторожить далеко) — ждём
                 continue;
             }
+
+            if (h.isKnocked()) continue; // лежит в отключке — никуда не телепортируется
 
             if (!p.isSpectator() && !h.brain.stay && p.isAlive()) {
                 if (h.level() != p.level()) {
@@ -310,6 +322,7 @@ public final class HaroldManager {
     }
 
     public static void teleportNear(HaroldEntity h, ServerPlayer p, boolean force) {
+        if (h.isKnocked()) return;
         if (h.level() != p.level()) {
             transferDimension(h, p);
             return;

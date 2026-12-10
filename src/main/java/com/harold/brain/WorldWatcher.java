@@ -59,6 +59,11 @@ public final class WorldWatcher {
         final Deque<Long> breaks = new ArrayDeque<>();
         final Deque<Long> places = new ArrayDeque<>();
         String pendingDeathCause;
+        // действия игрока
+        int lastFood = -1, lastFishCount = -1, lastLevel = -1;
+        int sprintSecs, lookUpSecs;
+        long lastGiftDay = -1;
+        final Set<UUID> seenDrops = new HashSet<>();
 
         boolean ready(String key, long now, int ticks) {
             Long until = cd.get(key);
@@ -156,6 +161,8 @@ public final class WorldWatcher {
         }
         watchTimeAndWeather(p, h, pr, s, now, level);
         watchHeld(p, h, pr, s, now);
+        watchOwnerActions(p, h, pr, s, now);
+        watchDrops(p, h, s, now);
         growth(h, pr, s, now);
         ambient(p, h, pr, s, now, level);
     }
@@ -276,6 +283,21 @@ public final class WorldWatcher {
             }
             if ((e instanceof Cat || e instanceof Ocelot) && e.distanceTo(h) < 8 && s.ready("jealous", now, 4800)) {
                 Talk.say(h, "jealous.cat", Talk.P.EVENT);
+                if (!h.brain.isSulking()) h.brain.request(HaroldBrain.Act.HISS, 40, null, e);
+            }
+            if (e instanceof Enemy && !(e instanceof Creeper) && e.distanceTo(h) < 7 && h.getTarget() == null
+                    && !h.brain.isSulking() && h.hasLineOfSight(e) && s.ready("hiss", now, 700)) {
+                h.brain.request(HaroldBrain.Act.HISS, 40, null, e);
+                Talk.sayAngry(h, "hiss", Talk.P.EVENT, "mob", mobName(e));
+            }
+            if (e instanceof net.minecraft.world.entity.animal.Wolf w && !w.isTame() && e.distanceTo(h) < 7 && s.ready("dog_hide", now, 1800)) {
+                h.brain.threatPos = e.position();
+                h.brain.request(HaroldBrain.Act.HIDE, 120);
+                Talk.say(h, "dog.hide", Talk.P.EVENT);
+            }
+            if (e instanceof net.minecraft.world.entity.AgeableMob am && am.isBaby() && !(e instanceof Enemy)
+                    && e.distanceTo(h) < 8 && s.ready("baby", now, 6000) && RNG.nextFloat() < 0.3f) {
+                Talk.say(h, "see.baby", Talk.P.EVENT, "mob", mobName(e));
             }
             if (!pr.knows("mob:" + path) && h.hasLineOfSight(e)) {
                 if (firstNew == null || (e instanceof Enemy && !(firstNew instanceof Enemy))) firstNew = e;
@@ -373,7 +395,12 @@ public final class WorldWatcher {
         long day = dayTime / 24000L;
         if (s.lastPhase != -1 && phase != s.lastPhase && !p.isSleeping()) {
             switch (phase) {
-                case 0 -> { if (s.lastPhase == 3) Talk.say(h, "time.morning", Talk.P.EVENT); }
+                case 0 -> {
+                    if (s.lastPhase == 3) {
+                        Talk.say(h, "time.morning", Talk.P.EVENT);
+                        maybeGift(h, s, day);
+                    }
+                }
                 case 2 -> Talk.say(h, "time.sunset", Talk.P.EVENT);
                 case 3 -> {
                     if (!pr.knows("time:night")) {
@@ -382,7 +409,10 @@ public final class WorldWatcher {
                             pr.remember("first_night", "", day);
                         }
                     } else {
-                        Talk.say(h, "time.night", Talk.P.EVENT);
+                        int moon = level.getMoonPhase();
+                        if (moon == 0) Talk.say(h, "time.fullmoon", Talk.P.EVENT);
+                        else if (moon == 4) Talk.say(h, "time.newmoon", Talk.P.EVENT);
+                        else Talk.say(h, "time.night", Talk.P.EVENT);
                     }
                 }
                 default -> {}
@@ -488,6 +518,146 @@ public final class WorldWatcher {
         }
     }
 
+    /** Что делает игрок: ест, рыбачит, ловит рыбу, бежит, смотрит в небо, сидит в темноте, растёт в уровне. */
+    private static void watchOwnerActions(ServerPlayer p, HaroldEntity h, HaroldMemory.Profile pr, State s, long now) {
+        int food = p.getFoodData().getFoodLevel();
+        if (s.lastFood >= 0 && food > s.lastFood + 1 && s.ready("owner_eat", now, 1800)) {
+            String held = s.lastHeld;
+            String g = held.contains("cod") || held.contains("salmon") ? "owner.eat.fish"
+                    : held.contains("golden_apple") ? "owner.eat.golden"
+                    : held.equals("rotten_flesh") ? "owner.eat.rotten"
+                    : held.equals("spider_eye") ? "owner.eat.rotten" : "owner.eat";
+            if (RNG.nextFloat() < 0.6f || !g.equals("owner.eat")) Talk.say(h, g, Talk.P.EVENT);
+        }
+        s.lastFood = food;
+
+        int fish = 0;
+        for (ItemStack st : p.getInventory().items) if (HaroldBrain.isFish(st)) fish += st.getCount();
+        boolean recentlyFishing = p.fishing != null || !s.isReady("fishing_now", now);
+        if (s.lastFishCount >= 0 && fish > s.lastFishCount && recentlyFishing) {
+            if (s.ready("caught", now, 300)) Talk.say(h, "owner.caught_fish", Talk.P.EVENT);
+        }
+        s.lastFishCount = fish;
+
+        if (p.fishing != null) {
+            s.set("fishing_now", now, 200);
+            if (!pr.knows("act:fishing")) {
+                if (Talk.say(h, "owner.fishing.first", Talk.P.EVENT)) pr.learn("act:fishing");
+            } else if (s.ready("fishing", now, 3000)) {
+                Talk.say(h, "owner.fishing", Talk.P.EVENT);
+            }
+            if (s.ready("watch_hook", now, 400) && !h.brain.isSulking() && h.getTarget() == null) {
+                h.brain.request(HaroldBrain.Act.WATCH_POS, 220, p.fishing.blockPosition(), null);
+            }
+        }
+
+        if (p.isSprinting() && !p.isFallFlying()) {
+            if (++s.sprintSecs >= 14 && s.ready("sprint", now, 6000)) Talk.say(h, "owner.sprint", Talk.P.EVENT);
+        } else s.sprintSecs = 0;
+
+        if (p.getXRot() < -65 && p.level().canSeeSky(p.blockPosition())) {
+            if (++s.lookUpSecs >= 3 && s.ready("lookup", now, 6000)) {
+                Talk.say(h, "owner.lookup", Talk.P.EVENT);
+                h.brain.request(HaroldBrain.Act.STRETCH, 30);
+            }
+        } else s.lookUpSecs = 0;
+
+        if (!p.level().canSeeSky(p.blockPosition()) && p.level().getMaxLocalRawBrightness(p.blockPosition()) <= 1
+                && s.ready("dark", now, 3600)) {
+            Talk.say(h, "owner.dark", Talk.P.EVENT);
+        }
+        if (p.level().dimension() == Level.OVERWORLD && p.getBlockY() > 170 && p.onGround()) {
+            firstOr(h, pr, s, now, "place:high", "owner.high.first", "owner.high", 9000);
+        }
+
+        int lvl = p.experienceLevel;
+        if (s.lastLevel >= 0 && lvl > s.lastLevel && lvl % 5 == 0 && s.ready("levelup", now, 1200)) {
+            Talk.say(h, "owner.levelup", Talk.P.EVENT, "n", String.valueOf(lvl));
+        }
+        s.lastLevel = lvl;
+    }
+
+    /** Игрок что-то бросил рядом: рыбу Гарольд съест, остальное обнюхает. */
+    private static void watchDrops(ServerPlayer p, HaroldEntity h, State s, long now) {
+        List<net.minecraft.world.entity.item.ItemEntity> items = h.level().getEntitiesOfClass(
+                net.minecraft.world.entity.item.ItemEntity.class, h.getBoundingBox().inflate(6, 3, 6),
+                ie -> ie.isAlive() && ie.getAge() < 40 && ie.distanceTo(p) < 3.5);
+        for (net.minecraft.world.entity.item.ItemEntity ie : items) {
+            if (!s.seenDrops.add(ie.getUUID())) continue;
+            if (s.seenDrops.size() > 64) s.seenDrops.clear();
+            if (HaroldBrain.isFish(ie.getItem()) && h.brain.eatTicks == 0) {
+                h.brain.request(HaroldBrain.Act.EAT_DROPPED, 120, null, ie);
+                Talk.say(h, "owner.drop.fish", Talk.P.REPLY);
+                return;
+            }
+            if (s.ready("drop", now, 400)) {
+                h.brain.request(HaroldBrain.Act.WATCH_POS, 60, ie.blockPosition(), null);
+                Talk.say(h, "owner.drop", Talk.P.EVENT, "item", ie.getItem().getHoverName().getString().toLowerCase());
+            }
+            return;
+        }
+    }
+
+    /** Утренний подарок, если Гарольд тебя любит. */
+    static void maybeGift(HaroldEntity h, State s, long day) {
+        if (h.isRemoved() || h.isKnocked() || s.lastGiftDay == day || h.brain.isSulking()) return;
+        if (h.brain.affection() < 25 || RNG.nextFloat() > 0.45f) return;
+        s.lastGiftDay = day;
+        h.brain.prepareGift();
+    }
+
+    // ---- клики игрока по мобам и предметам (EventHooks) ----
+    public static void onUseEntity(ServerPlayer p, Entity target, ItemStack held) {
+        HaroldEntity h = HaroldManager.get(p);
+        if (h == null || h.isKnocked() || h.level() != p.level() || h.distanceTo(p) > 16 || target instanceof HaroldEntity) return;
+        State s = st(p);
+        long now = p.level().getGameTime();
+        String heldPath = held.isEmpty() ? "" : BuiltInRegistries.ITEM.getKey(held.getItem()).getPath();
+        if (target instanceof net.minecraft.world.entity.npc.AbstractVillager) {
+            if (s.ready("trade", now, 3600)) Talk.say(h, "owner.trade", Talk.P.EVENT);
+        } else if (heldPath.equals("shears") && target instanceof net.minecraft.world.entity.animal.Sheep) {
+            if (s.ready("shear", now, 3600)) Talk.say(h, "owner.shear", Talk.P.EVENT);
+        } else if (heldPath.equals("bucket") && target instanceof net.minecraft.world.entity.animal.Cow) {
+            if (s.ready("milk_cow", now, 2400)) Talk.say(h, "owner.milk_cow", Talk.P.EVENT);
+        } else if (heldPath.equals("name_tag")) {
+            if (s.ready("nametag", now, 1200)) Talk.say(h, "owner.nametag_mob", Talk.P.EVENT, "mob", mobName(target));
+        } else if (heldPath.equals("lead")) {
+            if (s.ready("lead", now, 2400)) Talk.say(h, "owner.lead", Talk.P.EVENT);
+        } else if (target instanceof net.minecraft.world.entity.animal.Animal a && a.isFood(held)) {
+            if (s.ready("breed", now, 3600)) Talk.say(h, "owner.breed", Talk.P.EVENT, "mob", mobName(target));
+        } else if (target instanceof Cat || target instanceof net.minecraft.world.entity.animal.Wolf) {
+            if (s.ready("pet_other", now, 1200)) {
+                Talk.say(h, "jealous.pet", Talk.P.EVENT);
+                h.brain.setMood(Mood.GRUMPY, 600);
+            }
+        }
+    }
+
+    public static void onUseItem(ServerPlayer p, ItemStack held) {
+        HaroldEntity h = HaroldManager.get(p);
+        if (h == null || h.isKnocked() || h.level() != p.level() || h.distanceTo(p) > 16 || held.isEmpty()) return;
+        State s = st(p);
+        long now = p.level().getGameTime();
+        String path = BuiltInRegistries.ITEM.getKey(held.getItem()).getPath();
+        String g = switch (path) {
+            case "ender_pearl" -> "owner.pearl";
+            case "potion", "splash_potion", "lingering_potion" -> "owner.potion";
+            case "spyglass" -> "owner.spyglass";
+            case "goat_horn" -> "owner.horn";
+            case "snowball" -> "owner.snowball";
+            case "egg" -> "owner.egg";
+            case "firework_rocket" -> p.isFallFlying() ? "owner.firework" : null;
+            case "milk_bucket" -> "owner.milk";
+            case "bow", "crossbow" -> "owner.bow";
+            case "trident" -> "owner.trident";
+            case "ender_eye" -> "owner.ender_eye";
+            default -> null;
+        };
+        if (g != null && s.ready("item_" + path, now, 2400) && RNG.nextFloat() < 0.7f) {
+            Talk.say(h, g, Talk.P.EVENT);
+        }
+    }
+
     // =====================================================================
     //   События (зовёт EventHooks)
     // =====================================================================
@@ -568,6 +738,9 @@ public final class WorldWatcher {
         String path = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
 
         s.breaks.add(now);
+        if (h.getTarget() == null && !h.brain.isSulking() && h.distanceTo(p) < 10 && s.ready("watch_dig", now, 500) && RNG.nextFloat() < 0.5f) {
+            h.brain.request(HaroldBrain.Act.WATCH_POS, 100, p.blockPosition(), null);
+        }
         while (!s.breaks.isEmpty() && now - s.breaks.peekFirst() > 600) s.breaks.pollFirst();
 
         String ore = oreCategory(path);
@@ -610,6 +783,11 @@ public final class WorldWatcher {
                 Talk.say(h, "build.watch", Talk.P.EVENT);
             }
         }
+        String heldPath = BuiltInRegistries.ITEM.getKey(held.getItem()).getPath();
+        if (heldPath.equals("flint_and_steel") && path.equals("obsidian")) {
+            firstOr(h, pr, s, now, "act:portal", "owner.portal.first", "owner.portal", 6000);
+            return;
+        }
         switch (path) {
             case "chest", "barrel", "trapped_chest" -> {
                 if (s.ready("chest", now, 6000) && RNG.nextFloat() < 0.35f) Talk.say(h, "block.chest", Talk.P.EVENT);
@@ -619,6 +797,15 @@ public final class WorldWatcher {
             case "enchanting_table" -> firstOnly(h, pr, "block:enchanting_table", "block.enchanting_table.first");
             case "anvil", "chipped_anvil", "damaged_anvil" -> firstOnly(h, pr, "block:anvil", "block.anvil.first");
             case "brewing_stand" -> firstOnly(h, pr, "block:brewing_stand", "block.brewing_stand.first");
+            case "cake" -> {
+                if (s.ready("cake", now, 2400)) Talk.say(h, "owner.cake", Talk.P.EVENT);
+            }
+            case "bell" -> {
+                if (s.ready("bell", now, 1200)) Talk.say(h, "block.bell", Talk.P.EVENT);
+            }
+            case "composter", "lectern", "loom", "cartography_table", "smithing_table", "grindstone", "stonecutter" -> {
+                if (s.ready("workblock", now, 6000) && RNG.nextFloat() < 0.4f) Talk.say(h, "block.workstation", Talk.P.EVENT);
+            }
             case "jukebox" -> {
                 if (s.ready("jukebox", now, 2400)) Talk.say(h, "block.jukebox", Talk.P.EVENT);
             }
@@ -651,7 +838,12 @@ public final class WorldWatcher {
         if (h == null || h.level() != p.level()) return;
         long t = p.level().getDayTime() % 24000L;
         h.brain.request(HaroldBrain.Act.LOOK_AROUND, 60);
-        if (t < 2000) HaroldManager.schedule(30, () -> Talk.say(h, "sleep.morning", Talk.P.EVENT));
+        if (t < 2000) {
+            HaroldManager.schedule(30, () -> Talk.say(h, "sleep.morning", Talk.P.EVENT));
+            State s = st(p);
+            long day = p.level().getDayTime() / 24000L;
+            HaroldManager.schedule(120, () -> maybeGift(h, s, day));
+        }
     }
 
     public static void onPlayerChangedWorld(ServerPlayer p) {

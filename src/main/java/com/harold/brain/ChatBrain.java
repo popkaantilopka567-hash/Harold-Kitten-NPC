@@ -59,6 +59,10 @@ public final class ChatBrain {
     private static void handle(ServerPlayer p, String raw) {
         HaroldEntity h = HaroldManager.get(p);
         if (h == null || raw == null) return;
+        if (h.isKnocked()) {
+            if (h.level() == p.level() && h.distanceTo(p) < 16) reply(h, "ko.chat", 30);
+            return;
+        }
         String msg = " " + raw.toLowerCase(Locale.ROOT).replace('ё', 'е').trim() + " ";
         boolean named = false;
         for (String n : NAME_STEMS) {

@@ -5,7 +5,9 @@ import com.harold.brain.HaroldBrain.Act;
 import com.harold.brain.HaroldManager;
 import com.harold.brain.Mood;
 import com.harold.brain.Talk;
+import com.harold.brain.WorldWatcher;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
@@ -13,16 +15,21 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ambient.Bat;
+import net.minecraft.world.entity.animal.AbstractFish;
 import net.minecraft.world.entity.animal.Chicken;
 import net.minecraft.world.entity.animal.Parrot;
 import net.minecraft.world.entity.animal.Rabbit;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.AbstractFurnaceBlock;
+import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.pathfinder.Node;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.EnumSet;
@@ -30,10 +37,13 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * Как Гарольд двигается. Машина состояний:
- * следует за игроком (с разбегом и прыжками как у игрока), а рядом с ним живёт своей жизнью —
- * оглядывается, сидит, нюхает цветы, умывается, гоняет куриц, дремлет, дуется, выпрашивает рыбу.
- * Плюс защита от застреваний: прыжок → перестройка пути → телепорт к хозяину.
+ * Как Гарольд двигается. Машина состояний в духе "человеческого поведения" Бори:
+ * - идёт рядом сбоку от игрока, подстраивает скорость под него, на длинных прямых бежит с прыжками;
+ * - рядом живёт своей жизнью: оглядывается (и смотрит туда же, куда ты), сидит, дремлет, нюхает,
+ *   умывается лапкой, трётся о ноги, носится "зумис", охотится с подкрадыванием и прыжком,
+ *   смотрит на рыбу в воде, прячется от дождя, греется у костра, шипит на монстров,
+ *   приносит подарки, выпрашивает рыбу, дуется, отскакивает от ударов и толчков;
+ * - защита от застреваний: прыжок → новый путь → телепорт к хозяину.
  */
 public class HaroldBehaviorGoal extends Goal {
     private static final Random RNG = new Random();
@@ -48,7 +58,14 @@ public class HaroldBehaviorGoal extends Goal {
     private BlockPos spot;
     private Entity chaseTarget;
     private int counter;
+    private int phase;
     private boolean arrived;
+    private int followSide = RNG.nextBoolean() ? 1 : -1;
+    private int sideSwapCd;
+    private int zoomLeft;
+    private float rubAngle;
+    private long lastCozyScan = -1000, lastShelterScan = -1000;
+    private BlockPos cozyCache;
 
     // застревание
     private Vec3 lastCheckPos;
@@ -62,7 +79,7 @@ public class HaroldBehaviorGoal extends Goal {
 
     @Override
     public boolean canUse() {
-        return h.isAlive() && h.getTarget() == null;
+        return h.isAlive() && !h.isKnocked() && h.getTarget() == null;
     }
 
     @Override
@@ -94,15 +111,7 @@ public class HaroldBehaviorGoal extends Goal {
         ServerPlayer owner = h.getOwnerPlayer();
         Level level = h.level();
 
-        // ест — стоит и жуёт
-        if (b.eatTicks > 0) {
-            h.getNavigation().stop();
-            h.setSprinting(false);
-            if (owner != null) h.getLookControl().setLookAt(owner.getX(), owner.getEyeY() - 0.6, owner.getZ(), 10f, 30f);
-            return;
-        }
-
-        // просьбы от мозга (события, чат, удары)
+        // просьбы от мозга (события, чат, удары, толчки) — выполняются сразу
         if (b.pendingAct != null) {
             Act a = b.pendingAct;
             int d = b.pendingDuration;
@@ -112,25 +121,32 @@ public class HaroldBehaviorGoal extends Goal {
             enter(a, d);
         }
 
+        // ест — стоит и жуёт
+        if (b.eatTicks > 0 && act != Act.GIFT) {
+            h.getNavigation().stop();
+            h.setSprinting(false);
+            if (h.isSitting()) h.setSitting(false);
+            if (owner != null) h.getLookControl().setLookAt(owner.getX(), owner.getEyeY() - 0.6, owner.getZ(), 10f, 30f);
+            return;
+        }
+
         boolean sameLevel = owner != null && owner.level() == level && !owner.isSpectator();
         double dist = sameLevel ? h.distanceTo(owner) : 999;
 
         // не отставать от хозяина
-        if (sameLevel && !b.stay && act != Act.FOLLOW && act != Act.HIDE && act != Act.GO_TO) {
+        if (sameLevel && !b.stay && act != Act.FOLLOW && act != Act.HIDE && act != Act.GO_TO
+                && act != Act.FLINCH && act != Act.GIFT) {
             double startFollow = switch (act) {
                 case NAP -> 11;
                 case NAP_NEAR -> 16;
-                case SIT, GROOM -> 7.5;
+                case SIT, GROOM, COZY, SHELTER -> 9;
                 case SULK -> 20;
-                case CHASE -> 15;
+                case CHASE, ZOOMIES, FISH_WATCH -> 15;
+                case WATCH_POS -> 12;
                 default -> 6.5;
             };
             if (dist > startFollow) {
                 if (act == Act.NAP && RNG.nextFloat() < 0.6f) Talk.say(h, "nap.woken", Talk.P.EVENT);
-                if (act == Act.SULK) {
-                    // дуется, но держится поблизости
-                    spot = null;
-                }
                 if (act != Act.SULK || dist > 20) enter(Act.FOLLOW, 0);
             }
         }
@@ -157,6 +173,18 @@ public class HaroldBehaviorGoal extends Goal {
             case BEG -> tickBeg(owner, dist);
             case HIDE -> tickHide(owner, sameLevel);
             case GO_TO -> tickGoTo();
+            case FLINCH, SHUFFLE -> tickFlinch();
+            case SHELTER -> tickShelter();
+            case COZY -> tickCozy();
+            case ZOOMIES -> tickZoomies(owner, sameLevel);
+            case RUB -> tickRub(owner, sameLevel, dist);
+            case WATCH_POS -> tickWatchPos();
+            case FISH_WATCH -> tickFishWatch();
+            case HISS -> tickHiss();
+            case GIFT -> tickGift(owner, sameLevel, dist);
+            case WAVE -> tickWave(owner);
+            case STRETCH -> tickStretch();
+            case EAT_DROPPED -> tickEatDropped();
         }
 
         tickStuck(owner, sameLevel, dist);
@@ -164,23 +192,45 @@ public class HaroldBehaviorGoal extends Goal {
 
     // =====================================================================
     private void enter(Act a, int duration) {
-        if (a != Act.SIT && a != Act.BEG && a != Act.SULK) h.setSitting(false);
-        if (a != Act.NAP && a != Act.NAP_NEAR) h.setNapping(false);
-        if (a != Act.GROOM && a != Act.CROUCH_GREET && a != Act.SNIFF && a != Act.HIDE) h.setCrouch(false);
+        if (a != Act.SIT && a != Act.BEG && a != Act.SULK && a != Act.COZY && a != Act.SHELTER && a != Act.WATCH_POS) {
+            h.setSitting(false);
+        }
+        if (a != Act.NAP && a != Act.NAP_NEAR && a != Act.COZY) h.setNapping(false);
+        if (a != Act.GROOM && a != Act.CROUCH_GREET && a != Act.SNIFF && a != Act.HIDE && a != Act.HISS
+                && a != Act.CHASE && a != Act.FISH_WATCH) {
+            h.setCrouch(false);
+        }
+        if (h.getAnim() != HaroldEntity.ANIM_FLINCH && h.getAnim() != HaroldEntity.ANIM_HAPPY
+                && h.getAnim() != HaroldEntity.ANIM_STRETCH) {
+            h.setAnim(HaroldEntity.ANIM_NONE, 0);
+        }
         h.setSprinting(false);
         act = a;
         counter = 0;
+        phase = 0;
         arrived = false;
         repathCd = 0;
         lookCd = 0;
         actTicks = duration >= 0 ? duration : defaultDuration(a);
-        if (a == Act.SNIFF) spot = findSniffSpot();
-        if (a == Act.WANDER && spot == null) spot = randomSpotNear(h.getOwnerPlayer() != null ? h.getOwnerPlayer().blockPosition() : h.blockPosition(), 6);
-        if (a == Act.SULK) spot = null;
-        if (a == Act.CHASE && chaseTarget == null) chaseTarget = findPrey();
-        if (a == Act.IDLE) {
-            spot = null;
-            chaseTarget = null;
+        switch (a) {
+            case SNIFF -> spot = findSniffSpot();
+            case WANDER -> {
+                if (spot == null) spot = randomSpotNear(h.getOwnerPlayer() != null ? h.getOwnerPlayer().blockPosition() : h.blockPosition(), 6);
+            }
+            case SULK -> spot = null;
+            case CHASE -> {
+                if (chaseTarget == null) chaseTarget = findPrey();
+            }
+            case ZOOMIES -> {
+                zoomLeft = 3 + RNG.nextInt(4);
+                spot = null;
+            }
+            case RUB -> rubAngle = RNG.nextFloat() * Mth.TWO_PI;
+            case IDLE -> {
+                spot = null;
+                chaseTarget = null;
+            }
+            default -> {}
         }
     }
 
@@ -193,55 +243,99 @@ public class HaroldBehaviorGoal extends Goal {
             case NAP_NEAR -> 2400;
             case SNIFF -> 120 + RNG.nextInt(60);
             case WANDER -> 160;
-            case GROOM -> 60 + RNG.nextInt(70);
-            case CHASE -> 200;
+            case GROOM -> 70 + RNG.nextInt(70);
+            case CHASE -> 260;
             case SULK -> 1200;
             case HOP -> 60;
             case CROUCH_GREET -> 36;
             case BEG -> 300;
             case HIDE -> 160;
             case GO_TO -> 200;
+            case FLINCH -> 26;
+            case SHUFFLE -> 30;
+            case SHELTER -> 900;
+            case COZY -> 700 + RNG.nextInt(600);
+            case ZOOMIES -> 200;
+            case RUB -> 90 + RNG.nextInt(60);
+            case WATCH_POS -> 120;
+            case FISH_WATCH -> 300;
+            case HISS -> 40;
+            case GIFT -> 400;
+            case WAVE -> 40;
+            case STRETCH -> 30;
+            case EAT_DROPPED -> 120;
             default -> 40;
         };
     }
 
-    /** Чем заняться рядом с игроком. Веса зависят от настроения, времени, скуки и того, что делает игрок. */
+    /** Чем заняться рядом с игроком. Веса зависят от настроения, времени, погоды, скуки и того, что делает игрок. */
     private Act pickIdle(ServerPlayer owner, double dist) {
         HaroldBrain b = h.brain;
+        Level level = h.level();
         if (b.isSulking()) return Act.SULK;
         if (owner != null && dist < 12 && (HaroldBrain.isFish(owner.getMainHandItem()) || HaroldBrain.isFish(owner.getOffhandItem()))) {
             return Act.BEG;
         }
-        boolean night = h.level().isNight();
+        if (h.isInWater()) return Act.WANDER;
+        long now = level.getGameTime();
+
+        // дождь: спрятаться под крышу
+        if (level.isRaining() && level.canSeeSky(h.blockPosition()) && now - lastShelterScan > 200) {
+            lastShelterScan = now;
+            BlockPos s = findShelter();
+            if (s != null) {
+                spot = s;
+                if (RNG.nextFloat() < 0.4f) Talk.say(h, "shelter", Talk.P.EVENT);
+                return Act.SHELTER;
+            }
+        }
+
+        boolean night = level.isNight();
         boolean ownerStill = owner != null && owner.getDeltaMovement().horizontalDistanceSqr() < 0.0004;
         boolean ownerAfk = owner != null && HaroldManager.ownerAfkTicks(owner) > 600;
         Entity prey = findPrey();
+        Entity fish = findFish();
+        if (now - lastCozyScan > 300) {
+            lastCozyScan = now;
+            cozyCache = findCozy();
+        }
 
-        int wLook = 30, wStare = 10, wSit = 14, wSniff = 12, wWander = 9, wGroom = 8;
+        int wLook = 26, wStare = 9, wSit = 13, wSniff = 11, wWander = 8, wGroom = 9;
         int wChase = prey != null ? 8 + b.boredom / 4 : 0;
-        int wNap = 0;
+        int wFish = fish != null ? 14 : 0;
+        int wNap = 0, wCozy = cozyCache != null ? 10 : 0;
+        int wZoom = 0, wRub = 0;
+        if (ownerStill && dist < 4) wRub = 6 + Math.max(0, b.affection() / 10);
         if (ownerStill) wSit += 18;
-        if (ownerAfk) { wNap += 45; wSit += 15; }
-        if (night) { wNap += 8; wSit += 6; }
-        if (b.mood == Mood.PLAYFUL || b.mood == Mood.HAPPY) { wChase *= 2; wWander += 8; }
-        if (b.mood == Mood.GRUMPY) { wSit += 12; wStare = 4; }
+        if (ownerAfk) { wNap += 45; wSit += 15; wCozy *= 3; }
+        if (night) { wNap += 8; wSit += 6; wCozy += cozyCache != null ? 15 : 0; }
+        if (b.mood == Mood.PLAYFUL || b.mood == Mood.HAPPY) { wChase *= 2; wWander += 8; wZoom = 6 + b.boredom / 10; wRub += 6; }
+        if (b.boredom > 50 && !night) wZoom += 5;
+        if (b.mood == Mood.GRUMPY) { wSit += 12; wStare = 4; wRub = 0; wZoom = 0; }
         if (b.mood == Mood.SLEEPY) wNap += 30;
-        if (b.stay) { wWander = 0; wChase = 0; wSniff = 4; }
+        if (b.stay) { wWander = 0; wChase = 0; wSniff = 4; wZoom = 0; wRub = 0; wFish = 0; }
         if (b.stay && owner != null && dist > 12) wStare = 0;
-        if (h.isInWater()) return Act.WANDER;
 
-        int total = wLook + wStare + wSit + wSniff + wWander + wGroom + wChase + wNap;
+        int[] w = {wLook, wStare, wSit, wSniff, wWander, wGroom, wChase, wNap, wCozy, wZoom, wRub, wFish};
+        Act[] acts = {Act.LOOK_AROUND, Act.STARE, Act.SIT, Act.SNIFF, Act.WANDER, Act.GROOM, Act.CHASE, Act.NAP,
+                Act.COZY, Act.ZOOMIES, Act.RUB, Act.FISH_WATCH};
+        int total = 0;
+        for (int x : w) total += x;
         int r = RNG.nextInt(Math.max(1, total));
-        if ((r -= wLook) < 0) return Act.LOOK_AROUND;
-        if ((r -= wStare) < 0) return Act.STARE;
-        if ((r -= wSit) < 0) return Act.SIT;
-        if ((r -= wSniff) < 0) return Act.SNIFF;
-        if ((r -= wWander) < 0) return Act.WANDER;
-        if ((r -= wGroom) < 0) return Act.GROOM;
-        if ((r -= wChase) < 0) { chaseTarget = prey; return Act.CHASE; }
-        return Act.NAP;
+        for (int i = 0; i < w.length; i++) {
+            if ((r -= w[i]) < 0) {
+                Act a = acts[i];
+                if (a == Act.CHASE) chaseTarget = prey;
+                if (a == Act.FISH_WATCH) chaseTarget = fish;
+                if (a == Act.COZY) spot = cozyCache;
+                return a;
+            }
+        }
+        return Act.LOOK_AROUND;
     }
 
+    // =====================================================================
+    //   Следование
     // =====================================================================
     private void tickFollow(ServerPlayer owner, boolean sameLevel, double dist) {
         h.standUp();
@@ -249,21 +343,47 @@ public class HaroldBehaviorGoal extends Goal {
             enter(Act.IDLE, 0);
             return;
         }
-        if (dist > 7 || RNG.nextInt(40) == 0) {
+        if (dist > 7 || RNG.nextInt(30) == 0) {
             h.getLookControl().setLookAt(owner, 20f, 20f);
+        } else if (lookTarget != null) {
+            h.getLookControl().setLookAt(lookTarget.x, lookTarget.y, lookTarget.z, 10f, 20f);
+        }
+        if (--sideSwapCd <= 0) {
+            sideSwapCd = 400 + RNG.nextInt(600);
+            if (RNG.nextFloat() < 0.35f) followSide = -followSide;
         }
         if (--repathCd <= 0) {
-            repathCd = 7;
-            double speed = dist > 14 ? 1.55 : dist > 8 ? 1.3 : 1.0;
-            h.getNavigation().moveTo(owner, speed);
-            h.setSprinting(speed > 1.25);
+            repathCd = 6;
+            // подстраивается под скорость игрока
+            double ownerSpeed = owner.getDeltaMovement().horizontalDistance();
+            double speed;
+            if (dist > 14) speed = 1.6;
+            else if (dist > 8 || ownerSpeed > 0.2) speed = 1.35;
+            else if (ownerSpeed > 0.08) speed = 1.1;
+            else speed = 0.9;
+            Vec3 target = sideSpot(owner);
+            if (target != null && dist < 12) h.getNavigation().moveTo(target.x, target.y, target.z, speed);
+            else h.getNavigation().moveTo(owner, speed);
+            h.setSprinting(speed > 1.3);
+            if (RNG.nextInt(8) == 0) lookTarget = randomLook();
         }
         trySprintJump(dist);
-        if (dist < 2.6 + RNG.nextDouble() * 1.4) {
+        if (dist < 2.4 + RNG.nextDouble() * 1.6 && owner.getDeltaMovement().horizontalDistanceSqr() < 0.004) {
             h.getNavigation().stop();
             h.setSprinting(false);
             enter(Act.IDLE, 0);
         }
+    }
+
+    /** Место сбоку-сзади от игрока: идёт рядом, а не упирается в спину. */
+    private Vec3 sideSpot(ServerPlayer owner) {
+        float yaw = owner.getYRot() * Mth.DEG_TO_RAD;
+        double fx = -Mth.sin(yaw), fz = Mth.cos(yaw);       // вперёд
+        double rx = -fz, rz = fx;                            // вправо
+        double side = 1.7 * followSide, back = -1.3;
+        Vec3 p = owner.position().add(rx * side + fx * back, 0, rz * side + fz * back);
+        Vec3 safe = HaroldManager.findSafeSpot(h.level(), BlockPos.containing(p), 0, 1);
+        return safe;
     }
 
     /** Разбег с прыжком как у игрока, только на ровном и безопасном участке. */
@@ -296,14 +416,23 @@ public class HaroldBehaviorGoal extends Goal {
         sprintJumpCd = 10 + RNG.nextInt(10);
     }
 
+    // =====================================================================
+    //   Безделье
+    // =====================================================================
     private void tickLookAround(ServerPlayer owner) {
         h.getNavigation().stop();
         if (--lookCd <= 0) {
             lookCd = 12 + RNG.nextInt(28);
-            int r = RNG.nextInt(10);
+            int r = RNG.nextInt(12);
             if (r < 2 && owner != null) {
                 lookTarget = owner.getEyePosition();
-            } else if (r < 4) {
+            } else if (r < 4 && owner != null) {
+                // смотрит туда же, куда смотрит игрок
+                Vec3 eye = owner.getEyePosition();
+                Vec3 end = eye.add(owner.getViewVector(1f).scale(24));
+                HitResult hit = h.level().clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, owner));
+                lookTarget = hit.getLocation();
+            } else if (r < 6) {
                 LivingEntity e = nearestInteresting();
                 lookTarget = e != null ? e.getEyePosition() : randomLook();
             } else {
@@ -324,6 +453,7 @@ public class HaroldBehaviorGoal extends Goal {
     private void tickStare(ServerPlayer owner) {
         h.getNavigation().stop();
         if (owner != null) h.getLookControl().setLookAt(owner, 10f, 30f);
+        if (counter++ == 20 && RNG.nextFloat() < 0.3f) h.setAnim(HaroldEntity.ANIM_HAPPY, 20);
         if (actTicks <= 0) enter(Act.IDLE, 0);
     }
 
@@ -333,11 +463,12 @@ public class HaroldBehaviorGoal extends Goal {
         if (--lookCd <= 0) {
             lookCd = 30 + RNG.nextInt(50);
             lookTarget = (owner != null && RNG.nextBoolean()) ? owner.getEyePosition() : randomLook();
+            if (RNG.nextInt(6) == 0) h.setAnim(HaroldEntity.ANIM_YAWN, 30);
         }
         if (lookTarget != null) h.getLookControl().setLookAt(lookTarget.x, lookTarget.y, lookTarget.z, 5f, 20f);
         if (actTicks <= 0) {
             h.setSitting(false);
-            enter(Act.IDLE, 0);
+            enter(RNG.nextFloat() < 0.3f ? Act.STRETCH : Act.IDLE, -1);
         }
     }
 
@@ -347,8 +478,17 @@ public class HaroldBehaviorGoal extends Goal {
         if (actTicks <= 0) {
             h.setNapping(false);
             if (RNG.nextFloat() < 0.3f) Talk.say(h, "nap.wake", Talk.P.AMBIENT);
-            enter(Act.IDLE, 0);
+            h.setAnim(HaroldEntity.ANIM_STRETCH, 30);
+            enter(Act.STRETCH, 30);
         }
+    }
+
+    private void tickStretch() {
+        h.getNavigation().stop();
+        if (h.getAnim() != HaroldEntity.ANIM_STRETCH && counter == 0) h.setAnim(HaroldEntity.ANIM_STRETCH, Math.max(10, actTicks));
+        counter++;
+        h.getLookControl().setLookAt(h.getX(), h.getEyeY() + 3, h.getZ() + 0.01, 10f, 30f);
+        if (actTicks <= 0) enter(Act.IDLE, 0);
     }
 
     private void tickSniff() {
@@ -367,13 +507,16 @@ public class HaroldBehaviorGoal extends Goal {
                 arrived = true;
                 h.getNavigation().stop();
                 actTicks = 40 + RNG.nextInt(40);
+                h.setAnim(HaroldEntity.ANIM_SNIFF, actTicks);
             }
             if (actTicks <= 0) enter(Act.IDLE, 0);
         } else {
             h.setCrouch(true);
-            h.getLookControl().setLookAt(c.x, c.y - 0.5, c.z, 10f, 40f);
+            float wob = Mth.sin(counter++ * 0.5f) * 0.3f;
+            h.getLookControl().setLookAt(c.x + wob, c.y - 0.5, c.z - wob, 10f, 40f);
             if (actTicks <= 0) {
                 h.setCrouch(false);
+                if (RNG.nextFloat() < 0.15f) Talk.say(h, "sniff", Talk.P.AMBIENT);
                 enter(Act.IDLE, 0);
             }
         }
@@ -396,39 +539,78 @@ public class HaroldBehaviorGoal extends Goal {
 
     private void tickGroom() {
         h.getNavigation().stop();
+        if (counter == 0) {
+            h.setSitting(RNG.nextBoolean());
+            h.setAnim(HaroldEntity.ANIM_GROOM, actTicks);
+        }
         counter++;
-        if (counter % (6 + RNG.nextInt(5)) == 0) h.setCrouch(!h.isShiftKeyDown());
         h.getLookControl().setLookAt(h.getX() + Mth.sin(-h.yBodyRot * Mth.DEG_TO_RAD), h.getY() + 0.2,
                 h.getZ() + Mth.cos(h.yBodyRot * Mth.DEG_TO_RAD), 10f, 40f);
         if (actTicks <= 0) {
-            h.setCrouch(false);
+            h.setSitting(false);
+            h.setAnim(HaroldEntity.ANIM_NONE, 0);
             enter(Act.IDLE, 0);
         }
     }
 
+    /** Охота: подойти → подкрасться пригнувшись → повилять → прыжок. */
     private void tickChase() {
         if (chaseTarget == null || !chaseTarget.isAlive() || chaseTarget.distanceTo(h) > 16 || actTicks <= 0) {
             if (chaseTarget != null && actTicks <= 0 && RNG.nextFloat() < 0.5f) Talk.say(h, "chase.fail", Talk.P.EVENT);
             chaseTarget = null;
+            h.setCrouch(false);
             enter(Act.IDLE, 0);
             return;
         }
         h.getLookControl().setLookAt(chaseTarget, 30f, 30f);
-        if (--repathCd <= 0) {
-            repathCd = 6;
-            h.getNavigation().moveTo(chaseTarget, 1.45);
-            h.setSprinting(true);
-        }
-        if (h.distanceTo(chaseTarget) < 1.8 && h.onGround()) {
-            // прыжок-наскок
-            Vec3 dir = chaseTarget.position().subtract(h.position()).multiply(1, 0, 1).normalize();
-            h.setDeltaMovement(dir.x * 0.35, 0.42, dir.z * 0.35);
-            h.brain.boredom = Math.max(0, h.brain.boredom - 30);
-            String name = chaseTarget instanceof ItemEntity ? "штуку" : com.harold.brain.WorldWatcher.mobName(chaseTarget);
-            Talk.say(h, "chase.pounce", Talk.P.EVENT, "mob", name);
-            chaseTarget = null;
-            h.brain.setMood(Mood.PLAYFUL, 400);
-            enter(Act.LOOK_AROUND, 40);
+        double d = h.distanceTo(chaseTarget);
+        switch (phase) {
+            case 0 -> { // подход
+                if (--repathCd <= 0) {
+                    repathCd = 6;
+                    h.getNavigation().moveTo(chaseTarget, d > 8 ? 1.3 : 1.0);
+                }
+                if (d < 4.5) {
+                    phase = 1;
+                    counter = 0;
+                    h.setCrouch(true);
+                    h.setAnim(HaroldEntity.ANIM_STALK, 200);
+                    if (RNG.nextFloat() < 0.35f) Talk.say(h, "chase.stalk", Talk.P.EVENT, "mob", WorldWatcher.mobName(chaseTarget));
+                }
+            }
+            case 1 -> { // подкрадывается
+                if (--repathCd <= 0) {
+                    repathCd = 8;
+                    h.getNavigation().moveTo(chaseTarget, 0.45);
+                }
+                counter++;
+                if (d < 2.4 || counter > 50) {
+                    phase = 2;
+                    counter = 0;
+                    h.getNavigation().stop();
+                }
+                if (d > 7) phase = 0;
+            }
+            case 2 -> { // виляет попой перед прыжком
+                h.getNavigation().stop();
+                counter++;
+                if (counter % 3 == 0) h.setCrouch(!h.isShiftKeyDown());
+                if (counter > 14 && h.onGround()) {
+                    h.setCrouch(false);
+                    Vec3 dir = chaseTarget.position().subtract(h.position()).multiply(1, 0, 1).normalize();
+                    double power = Math.min(0.55, 0.2 + d * 0.12);
+                    h.setDeltaMovement(dir.x * power, 0.45, dir.z * power);
+                    h.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
+                    h.brain.boredom = Math.max(0, h.brain.boredom - 30);
+                    String name = chaseTarget instanceof ItemEntity ? "штуку" : WorldWatcher.mobName(chaseTarget);
+                    Talk.say(h, "chase.pounce", Talk.P.EVENT, "mob", name);
+                    h.brain.setMood(Mood.PLAYFUL, 400);
+                    h.setAnim(HaroldEntity.ANIM_HAPPY, 30);
+                    chaseTarget = null;
+                    enter(Act.LOOK_AROUND, 40);
+                }
+            }
+            default -> phase = 0;
         }
     }
 
@@ -449,6 +631,7 @@ public class HaroldBehaviorGoal extends Goal {
             away = away.normalize().yRot((RNG.nextFloat() - 0.5f) * 1.2f).scale(7 + RNG.nextInt(3));
             spot = randomSpotNear(BlockPos.containing(owner.position().add(away)), 1);
             arrived = false;
+            if (spot == null) spot = h.blockPosition();
         }
         if (!arrived) {
             h.setSitting(false);
@@ -461,17 +644,18 @@ public class HaroldBehaviorGoal extends Goal {
                 h.getNavigation().stop();
             }
         } else {
-            // сидит спиной к игроку
+            // сидит спиной к игроку, иногда косится через плечо
             h.setSitting(true);
             Vec3 away = h.position().subtract(owner.position());
             float yaw = (float) (Mth.atan2(away.z, away.x) * Mth.RAD_TO_DEG) - 90f;
             h.setYRot(yaw);
             h.yBodyRot = yaw;
-            h.yHeadRot = yaw + Mth.sin(counter++ * 0.03f) * 25f;
+            counter++;
+            boolean peek = (counter / 80) % 5 == 4;
+            h.yHeadRot = yaw + (peek ? 70f : Mth.sin(counter * 0.03f) * 20f);
             if (counter % 400 == 399 && RNG.nextFloat() < 0.5f) Talk.say(h, "sulk.idle", Talk.P.AMBIENT);
             if (h.distanceTo(owner) < 2.5 && counter % 60 == 0) {
-                // игрок подошёл — отворачивается и отсаживается
-                spot = null;
+                spot = null; // подошёл — отсаживается
             }
         }
     }
@@ -479,6 +663,7 @@ public class HaroldBehaviorGoal extends Goal {
     private void tickHop(ServerPlayer owner) {
         h.getNavigation().stop();
         if (owner != null) h.getLookControl().setLookAt(owner, 20f, 30f);
+        if (counter == 0) h.setAnim(HaroldEntity.ANIM_HAPPY, actTicks);
         if (h.onGround() && ++counter % 2 == 0) h.getJumpControl().jump();
         if (actTicks <= 0) enter(Act.IDLE, 0);
     }
@@ -500,7 +685,7 @@ public class HaroldBehaviorGoal extends Goal {
             enter(Act.IDLE, 0);
             return;
         }
-        h.getLookControl().setLookAt(owner, 20f, 30f);
+        h.getLookControl().setLookAt(owner.getX(), owner.getEyeY() - 0.5, owner.getZ(), 20f, 30f);
         if (dist > 2.2) {
             h.setSitting(false);
             if (--repathCd <= 0) {
@@ -510,6 +695,7 @@ public class HaroldBehaviorGoal extends Goal {
         } else {
             h.getNavigation().stop();
             if (!h.isSitting()) h.setSitting(true);
+            if (h.getAnim() != HaroldEntity.ANIM_BEG) h.setAnim(HaroldEntity.ANIM_BEG, 400);
             if (++counter % 160 == 0) Talk.say(h, "beg", Talk.P.EVENT);
         }
         if (actTicks <= 0) {
@@ -552,7 +738,261 @@ public class HaroldBehaviorGoal extends Goal {
         }
         if (h.position().distanceTo(Vec3.atBottomCenterOf(spot)) < 1.6 || actTicks <= 0) {
             h.getNavigation().stop();
-            enter(Act.NAP_NEAR, h.brain.pendingDuration > 0 ? h.brain.pendingDuration : 2400);
+            enter(Act.NAP_NEAR, 2400);
+        }
+    }
+
+    /** Отскок после удара или толчка: сразу встаёт и отпрыгивает на пару блоков. */
+    private void tickFlinch() {
+        Vec3 from = h.brain.threatPos != null ? h.brain.threatPos : h.position();
+        if (counter == 0) {
+            h.standUp();
+            Vec3 away = h.position().subtract(from).multiply(1, 0, 1);
+            if (away.lengthSqr() < 0.01) away = new Vec3(RNG.nextGaussian(), 0, RNG.nextGaussian());
+            away = away.normalize();
+            double dist = act == Act.FLINCH ? 2.5 : 1.6;
+            Vec3 t = h.position().add(away.scale(dist));
+            h.getNavigation().moveTo(t.x, t.y, t.z, act == Act.FLINCH ? 1.5 : 1.0);
+            if (act == Act.FLINCH && h.onGround() && RNG.nextFloat() < 0.5f) {
+                h.setDeltaMovement(h.getDeltaMovement().add(away.x * 0.25, 0.25, away.z * 0.25));
+            }
+        }
+        counter++;
+        h.getLookControl().setLookAt(from.x, from.y + 1.2, from.z, 30f, 30f);
+        if (actTicks <= 0) enter(Act.IDLE, 0);
+    }
+
+    private void tickShelter() {
+        if (spot == null || !h.level().isRaining()) {
+            h.setSitting(false);
+            enter(Act.IDLE, 0);
+            return;
+        }
+        Vec3 c = Vec3.atBottomCenterOf(spot);
+        if (!arrived) {
+            if (--repathCd <= 0) {
+                repathCd = 20;
+                h.getNavigation().moveTo(c.x, c.y, c.z, 1.25);
+            }
+            if (h.position().distanceTo(c) < 1.3 || h.getNavigation().isDone()) {
+                arrived = true;
+                h.getNavigation().stop();
+            }
+        } else {
+            h.setSitting(true);
+            if (--lookCd <= 0) {
+                lookCd = 40 + RNG.nextInt(40);
+                lookTarget = randomLook();
+            }
+            if (lookTarget != null) h.getLookControl().setLookAt(lookTarget.x, lookTarget.y, lookTarget.z, 5f, 20f);
+        }
+        if (actTicks <= 0) {
+            h.setSitting(false);
+            enter(Act.IDLE, 0);
+        }
+    }
+
+    private void tickCozy() {
+        if (spot == null) {
+            enter(Act.IDLE, 0);
+            return;
+        }
+        Vec3 c = Vec3.atCenterOf(spot);
+        if (!arrived) {
+            if (--repathCd <= 0) {
+                repathCd = 20;
+                h.getNavigation().moveTo(c.x, c.y, c.z, 1.0);
+            }
+            if (h.position().distanceTo(c) < 2.2 || (h.getNavigation().isDone() && counter++ > 10)) {
+                arrived = true;
+                h.getNavigation().stop();
+                counter = 0;
+                if (RNG.nextFloat() < 0.5f) Talk.say(h, "cozy", Talk.P.EVENT);
+            }
+        } else {
+            counter++;
+            if (counter < 200) {
+                h.setSitting(true);
+                h.getLookControl().setLookAt(c.x, c.y, c.z, 5f, 20f);
+            } else {
+                h.setSitting(false);
+                h.setNapping(true);
+            }
+        }
+        if (actTicks <= 0) {
+            h.setSitting(false);
+            h.setNapping(false);
+            enter(Act.STRETCH, 30);
+        }
+    }
+
+    /** Кошачьи "зумис": носится между случайными точками. */
+    private void tickZoomies(ServerPlayer owner, boolean sameLevel) {
+        if (spot == null || h.getNavigation().isDone() || h.position().distanceTo(Vec3.atBottomCenterOf(spot)) < 1.3) {
+            if (zoomLeft-- <= 0) {
+                h.setSprinting(false);
+                enter(Act.STARE, 40);
+                return;
+            }
+            BlockPos center = sameLevel ? owner.blockPosition() : h.blockPosition();
+            spot = randomSpotNear(center, 7);
+            if (spot != null) {
+                h.getNavigation().moveTo(spot.getX() + 0.5, spot.getY(), spot.getZ() + 0.5, 1.7);
+                h.setSprinting(true);
+            }
+            if (counter++ == 0) Talk.say(h, "zoomies", Talk.P.EVENT);
+        }
+        if (h.onGround() && RNG.nextInt(12) == 0) h.getJumpControl().jump();
+        if (actTicks <= 0) {
+            h.setSprinting(false);
+            enter(Act.IDLE, 0);
+        }
+    }
+
+    /** Трётся о ноги: ходит кругами вокруг игрока. */
+    private void tickRub(ServerPlayer owner, boolean sameLevel, double dist) {
+        if (!sameLevel || dist > 5 || owner.getDeltaMovement().horizontalDistanceSqr() > 0.004) {
+            enter(Act.IDLE, 0);
+            return;
+        }
+        if (counter++ == 0 && RNG.nextFloat() < 0.5f) Talk.say(h, "rub", Talk.P.EVENT);
+        rubAngle += 0.09f;
+        Vec3 t = owner.position().add(Mth.cos(rubAngle) * 0.9, 0, Mth.sin(rubAngle) * 0.9);
+        if (counter % 4 == 0) h.getNavigation().moveTo(t.x, t.y, t.z, 0.75);
+        h.getLookControl().setLookAt(owner.getX(), owner.getY() + 0.6, owner.getZ(), 10f, 20f);
+        if (counter % 40 == 0 && h.level() instanceof net.minecraft.server.level.ServerLevel sl) {
+            sl.sendParticles(net.minecraft.core.particles.ParticleTypes.HEART, h.getX(), h.getEyeY() + 0.3, h.getZ(), 1, 0.2, 0.1, 0.2, 0);
+        }
+        if (actTicks <= 0) enter(Act.STARE, 40);
+    }
+
+    /** Смотрит на точку (как игрок копает, на поплавок, на брошенную вещь). */
+    private void tickWatchPos() {
+        if (spot == null) {
+            enter(Act.IDLE, 0);
+            return;
+        }
+        Vec3 c = Vec3.atCenterOf(spot);
+        double d = h.position().distanceTo(c);
+        if (d > 5) {
+            h.setSitting(false);
+            if (--repathCd <= 0) {
+                repathCd = 15;
+                h.getNavigation().moveTo(c.x, c.y, c.z, 1.0);
+            }
+        } else {
+            h.getNavigation().stop();
+            if (counter++ > 10 && !h.isSitting()) h.setSitting(true);
+        }
+        h.getLookControl().setLookAt(c.x, c.y, c.z, 15f, 40f);
+        if (actTicks <= 0) {
+            h.setSitting(false);
+            enter(Act.IDLE, 0);
+        }
+    }
+
+    /** Рыба в воде: подходит к берегу, припадает и смотрит. */
+    private void tickFishWatch() {
+        if (chaseTarget == null || !chaseTarget.isAlive() || chaseTarget.distanceTo(h) > 14) {
+            h.setCrouch(false);
+            enter(Act.IDLE, 0);
+            return;
+        }
+        if (spot == null) {
+            Vec3 s = HaroldManager.findSafeSpot(h.level(), chaseTarget.blockPosition(), 1, 4);
+            spot = s != null ? BlockPos.containing(s) : null;
+            if (spot == null) {
+                enter(Act.IDLE, 0);
+                return;
+            }
+        }
+        Vec3 c = Vec3.atBottomCenterOf(spot);
+        if (!arrived) {
+            if (--repathCd <= 0) {
+                repathCd = 20;
+                h.getNavigation().moveTo(c.x, c.y, c.z, 1.0);
+            }
+            if (h.position().distanceTo(c) < 1.2 || h.getNavigation().isDone()) {
+                arrived = true;
+                h.getNavigation().stop();
+                h.setAnim(HaroldEntity.ANIM_STALK, actTicks);
+                if (RNG.nextFloat() < 0.6f) Talk.say(h, "fish.watch", Talk.P.EVENT);
+            }
+        } else {
+            h.setCrouch(true);
+            if (++counter % 70 == 0 && RNG.nextFloat() < 0.4f) h.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
+        }
+        h.getLookControl().setLookAt(chaseTarget, 30f, 40f);
+        if (actTicks <= 0) {
+            h.setCrouch(false);
+            if (RNG.nextFloat() < 0.4f) Talk.say(h, "fish.giveup", Talk.P.EVENT);
+            enter(Act.IDLE, 0);
+        }
+    }
+
+    /** Шипит на монстра: пригнулся, лапы вперёд. */
+    private void tickHiss() {
+        h.getNavigation().stop();
+        Entity t = chaseTarget;
+        if (counter++ == 0) {
+            h.setAnim(HaroldEntity.ANIM_HISS, actTicks);
+            h.brain.angryParticles();
+        }
+        h.setCrouch(true);
+        if (t != null && t.isAlive()) h.getLookControl().setLookAt(t, 30f, 30f);
+        if (actTicks <= 0) {
+            h.setCrouch(false);
+            enter(Act.IDLE, 0);
+        }
+    }
+
+    /** Несёт подарок в зубах (в руке) и кладёт у ног игрока. */
+    private void tickGift(ServerPlayer owner, boolean sameLevel, double dist) {
+        if (!sameLevel || h.brain.giftItem.isEmpty()) {
+            enter(Act.IDLE, 0);
+            return;
+        }
+        h.getLookControl().setLookAt(owner, 20f, 30f);
+        if (dist > 1.8) {
+            if (--repathCd <= 0) {
+                repathCd = 8;
+                h.getNavigation().moveTo(owner, 1.15);
+            }
+        } else {
+            h.getNavigation().stop();
+            h.brain.deliverGift(owner);
+            enter(Act.STARE, 40);
+            return;
+        }
+        if (actTicks <= 0) {
+            h.brain.deliverGift(owner);
+            enter(Act.IDLE, 0);
+        }
+    }
+
+    private void tickWave(ServerPlayer owner) {
+        h.getNavigation().stop();
+        if (counter++ == 0) h.setAnim(HaroldEntity.ANIM_WAVE, actTicks);
+        if (owner != null) h.getLookControl().setLookAt(owner, 20f, 30f);
+        if (actTicks <= 0) enter(Act.IDLE, 0);
+    }
+
+    private void tickEatDropped() {
+        Entity e = chaseTarget;
+        if (!(e instanceof ItemEntity ie) || !ie.isAlive() || actTicks <= 0) {
+            enter(Act.IDLE, 0);
+            return;
+        }
+        h.getLookControl().setLookAt(ie, 30f, 40f);
+        if (h.distanceTo(ie) > 1.4) {
+            if (--repathCd <= 0) {
+                repathCd = 6;
+                h.getNavigation().moveTo(ie, 1.3);
+            }
+        } else {
+            h.getNavigation().stop();
+            h.brain.eatDroppedFish(ie);
+            enter(Act.IDLE, 0);
         }
     }
 
@@ -592,7 +1032,7 @@ public class HaroldBehaviorGoal extends Goal {
                 BlockPos q = p.above(dy);
                 if (level.getBlockState(q).getCollisionShape(level, q).isEmpty()
                         && level.getBlockState(q.above()).getCollisionShape(level, q.above()).isEmpty()
-                        && level.getBlockState(q.below()).isFaceSturdy(level, q.below(), net.minecraft.core.Direction.UP)
+                        && level.getBlockState(q.below()).isFaceSturdy(level, q.below(), Direction.UP)
                         && level.getFluidState(q).isEmpty()) {
                     return q;
                 }
@@ -608,20 +1048,51 @@ public class HaroldBehaviorGoal extends Goal {
             BlockPos p = base.offset(RNG.nextInt(11) - 5, RNG.nextInt(3) - 1, RNG.nextInt(11) - 5);
             BlockState s = level.getBlockState(p);
             if (s.is(BlockTags.FLOWERS) || s.is(BlockTags.SMALL_FLOWERS) || s.is(BlockTags.LOGS)
-                    || s.is(BlockTags.LEAVES) || s.is(BlockTags.CAMPFIRES) || s.is(BlockTags.BEDS)) {
+                    || s.is(BlockTags.LEAVES) || s.is(BlockTags.CAMPFIRES) || s.is(BlockTags.BEDS)
+                    || s.is(BlockTags.CROPS) || s.is(BlockTags.WOOL)) {
                 return p;
             }
         }
         return randomSpotNear(base, 4);
     }
 
+    /** Место без неба (под деревом, под крышей) неподалёку. */
+    private BlockPos findShelter() {
+        Level level = h.level();
+        BlockPos base = h.blockPosition();
+        for (int i = 0; i < 40; i++) {
+            BlockPos p = randomSpotNear(base, 7);
+            if (p != null && !level.canSeeSky(p)) return p;
+        }
+        return null;
+    }
+
+    /** Горящий костёр или печка рядом — погреться. */
+    private BlockPos findCozy() {
+        Level level = h.level();
+        BlockPos base = h.blockPosition();
+        for (BlockPos p : BlockPos.betweenClosed(base.offset(-7, -2, -7), base.offset(7, 2, 7))) {
+            BlockState s = level.getBlockState(p);
+            boolean lit = (s.getBlock() instanceof CampfireBlock && s.getValue(CampfireBlock.LIT))
+                    || (s.getBlock() instanceof AbstractFurnaceBlock && s.getValue(AbstractFurnaceBlock.LIT));
+            if (lit) return p.immutable();
+        }
+        return null;
+    }
+
     private Entity findPrey() {
         AABB box = h.getBoundingBox().inflate(10, 3, 10);
         List<Entity> list = h.level().getEntities(h, box, e -> e.isAlive() &&
                 (e instanceof Chicken || e instanceof Rabbit || e instanceof Parrot || e instanceof Bat
-                        || (e instanceof ItemEntity ie && ie.getAge() > 40)));
+                        || (e instanceof ItemEntity ie && ie.getAge() > 40 && !HaroldBrain.isFish(ie.getItem()))));
         if (list.isEmpty()) return null;
         return list.get(RNG.nextInt(list.size()));
+    }
+
+    private Entity findFish() {
+        AABB box = h.getBoundingBox().inflate(10, 4, 10);
+        List<AbstractFish> list = h.level().getEntitiesOfClass(AbstractFish.class, box, Entity::isAlive);
+        return list.isEmpty() ? null : list.get(RNG.nextInt(list.size()));
     }
 
     private LivingEntity nearestInteresting() {

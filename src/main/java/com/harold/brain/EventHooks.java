@@ -9,6 +9,8 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.event.player.UseEntityCallback;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.server.level.ServerPlayer;
@@ -58,6 +60,20 @@ public final class EventHooks {
                 WorldWatcher.onUseBlock(sp, level.getBlockState(hit.getBlockPos()), player.getItemInHand(hand));
             }
             return InteractionResult.PASS;
+        });
+
+        UseEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
+            if (!level.isClientSide && hand == net.minecraft.world.InteractionHand.MAIN_HAND && player instanceof ServerPlayer sp) {
+                WorldWatcher.onUseEntity(sp, entity, player.getItemInHand(hand));
+            }
+            return InteractionResult.PASS;
+        });
+
+        UseItemCallback.EVENT.register((player, level, hand) -> {
+            if (!level.isClientSide && player instanceof ServerPlayer sp) {
+                WorldWatcher.onUseItem(sp, player.getItemInHand(hand));
+            }
+            return net.minecraft.world.InteractionResultHolder.pass(player.getItemInHand(hand));
         });
 
         EntitySleepEvents.START_SLEEPING.register((entity, pos) -> {

@@ -24,13 +24,13 @@ public class HaroldRenderer extends HumanoidMobRenderer<HaroldEntity, HaroldMode
 
     @Override
     public void render(HaroldEntity entity, float yaw, float partialTicks, PoseStack poseStack, MultiBufferSource buffers, int light) {
-        if (entity.isSitting()) {
+        if (entity.isSitting() && !entity.isKnocked()) {
             // опускаем на длину ног, чтобы сидел на земле, а не в воздухе
             poseStack.pushPose();
             poseStack.translate(0.0, -0.62 * entity.getScale(), 0.0);
             super.render(entity, yaw, partialTicks, poseStack, buffers, light);
             poseStack.popPose();
-        } else if (entity.isNapping()) {
+        } else if (entity.isNapping() || entity.isKnocked()) {
             // лёжа модель поворачивается вокруг ног — приподнимаем, чтобы не тонул в полу
             poseStack.pushPose();
             poseStack.translate(0.0, 0.3 * entity.getScale(), 0.0);
@@ -39,6 +39,11 @@ public class HaroldRenderer extends HumanoidMobRenderer<HaroldEntity, HaroldMode
         } else {
             super.render(entity, yaw, partialTicks, poseStack, buffers, light);
         }
+    }
+
+    @Override
+    protected boolean shouldShowName(HaroldEntity entity) {
+        return false; // без ника над головой
     }
 
     @Override

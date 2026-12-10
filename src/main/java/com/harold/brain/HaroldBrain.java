@@ -65,8 +65,18 @@ public class HaroldBrain {
 
     public enum Act {
         FOLLOW, IDLE, LOOK_AROUND, STARE, SNIFF, SIT, NAP, WANDER, CHASE, GROOM,
-        SULK, HOP, CROUCH_GREET, BEG, HIDE, NAP_NEAR, GO_TO
+        SULK, HOP, CROUCH_GREET, BEG, HIDE, NAP_NEAR, GO_TO,
+        FLINCH, SHUFFLE, SHELTER, COZY, ZOOMIES, RUB, WATCH_POS, FISH_WATCH, HISS, GIFT, WAVE, STRETCH, EAT_DROPPED
     }
+
+    // отключка
+    private int koHits;
+    private long lastKoHitTick = -1000, knockedAt, lastKoTalk;
+    private boolean koByOwner;
+    // толчки
+    private long lastPushReact = -1000;
+    // подарок
+    public ItemStack giftItem = ItemStack.EMPTY;
 
     public HaroldBrain(HaroldEntity h) {
         this.h = h;
@@ -198,7 +208,11 @@ public class HaroldBrain {
         long now = now();
         lastHurtTick = now;
         Entity att = source.getEntity();
-        if (h.isNapping() || h.isSitting()) h.standUp();
+        // сразу встаёт и отскакивает — даже если сидел, лежал или умывался
+        h.standUp();
+        threatPos = att != null ? att.position() : h.position().add(RNG.nextGaussian(), 0, RNG.nextGaussian());
+        h.setAnim(HaroldEntity.ANIM_FLINCH, 10);
+        request(Act.FLINCH, 26);
 
         if (att instanceof ServerPlayer p) {
             recentHits = (now - lastHitTick < 200) ? recentHits + 1 : 1;
@@ -231,6 +245,7 @@ public class HaroldBrain {
 
             if (recentHits >= 4 && isOwner) {
                 if (!isSulking()) startSulk(1400 + RNG.nextInt(800));
+                else request(Act.SULK, 1200);
                 // царапнуть в ответ — один раз за обиду, и совсем легонько
                 if (!swipedThisSulk && RNG.nextFloat() < 0.6f && h.distanceTo(p) < 3.0f) {
                     swipedThisSulk = true;
@@ -375,12 +390,13 @@ public class HaroldBrain {
         hearts(4);
     }
 
-    private void startEating(ItemStack stack, int ticks) {
+    void startEating(ItemStack stack, int ticks) {
         eating = stack;
         eatTicks = ticks;
         h.getNavigation().stop();
         h.standUp();
         h.setItemSlot(EquipmentSlot.MAINHAND, stack.copy());
+        h.setAnim(HaroldEntity.ANIM_HAPPY, ticks);
     }
 
     private void pet(ServerPlayer p, long now, boolean isOwner) {
@@ -400,7 +416,8 @@ public class HaroldBrain {
         if (petStreak >= 6) {
             setMood(Mood.GRUMPY, 300);
             Talk.say(h, "pet.too_much", Talk.P.REPLY);
-            request(Act.WANDER, 120);
+            threatPos = p.position();
+            request(Act.SHUFFLE, 40);
             petStreak = 0;
             return;
         }
@@ -410,6 +427,7 @@ public class HaroldBrain {
             dirty();
         }
         setMood(Mood.HAPPY, 400);
+        h.setAnim(HaroldEntity.ANIM_HAPPY, 25);
         hearts(1 + RNG.nextInt(2));
         if (petStreak == 1 || RNG.nextFloat() < 0.4f) {
             Talk.say(h, "pet", Talk.P.REPLY);
@@ -438,6 +456,178 @@ public class HaroldBrain {
         if (h.level() instanceof ServerLevel level) {
             level.sendParticles(ParticleTypes.ANGRY_VILLAGER, h.getX(), h.getEyeY() + 0.3, h.getZ(), 2, 0.3, 0.2, 0.3, 0.02);
         }
+    }
+
+    // ---------- толчки ----------
+    public void onPushed(Player p) {
+        long now = now();
+        if (now - lastPushReact < 15 || eatTicks > 0) return;
+        boolean lounging = h.isSitting() || h.isNapping() || h.isShiftKeyDown();
+        if (!lounging) {
+            if (now - lastPushReact > 2400 && RNG.nextFloat() < 0.02f) {
+                lastPushReact = now;
+                Talk.say(h, "push.walk", Talk.P.EVENT);
+            }
+            return;
+        }
+        lastPushReact = now;
+        h.standUp();
+        threatPos = p.position();
+        request(Act.SHUFFLE, 30);
+        if (RNG.nextFloat() < 0.7f) Talk.say(h, isSulking() ? "push.sulk" : "push", Talk.P.REPLY);
+    }
+
+    // ---------- отключка ----------
+    public void onKnockedOut(DamageSource source) {
+        HaroldMemory.Profile pr = profile();
+        koByOwner = source.getEntity() instanceof ServerPlayer sp && sp.getUUID().equals(h.getOwnerId());
+        if (pr != null) {
+            pr.haroldDeaths++;
+            pr.sessionHaroldDied = true;
+            if (koByOwner) {
+                pr.sessionKilledByOwner = true;
+                pr.addAffection(-20);
+            }
+            pr.remember(koByOwner ? "harold_killed_by_owner" : "harold_died", WorldWatcher.causeKey(source), day());
+            dirty();
+        }
+        eatTicks = 0;
+        h.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+        h.getNavigation().stop();
+        h.setTarget(null);
+        h.setSprinting(false);
+        h.setKnocked(true);
+        h.setDeltaMovement(0, Math.min(0, h.getDeltaMovement().y), 0);
+        koHits = 0;
+        knockedAt = now();
+        lastKoTalk = now();
+        mood = Mood.CALM;
+        sulkUntil = 0;
+        Talk.sayAngry(h, koByOwner ? "ko.down.by_owner" : "ko.down", Talk.P.URGENT);
+        if (h.level() instanceof ServerLevel level) {
+            level.sendParticles(ParticleTypes.POOF, h.getX(), h.getY() + 0.3, h.getZ(), 8, 0.3, 0.1, 0.3, 0.02);
+        }
+    }
+
+    public void tickKnocked() {
+        long now = now();
+        if (now - knockedAt > 100 && koHits > 0 && now - lastKoHitTick > 200) koHits = 0; // будить надо подряд
+        if (now % 30 == 0 && h.level() instanceof ServerLevel level) {
+            // "звёздочки" над головой
+            level.sendParticles(ParticleTypes.CRIT, h.getX(), h.getY() + 0.5, h.getZ(), 2, 0.25, 0.05, 0.25, 0.0);
+        }
+        if (now - lastKoTalk > 900 + RNG.nextInt(600)) {
+            lastKoTalk = now;
+            ServerPlayer owner = h.getOwnerPlayer();
+            if (owner != null && owner.level() == h.level() && owner.distanceTo(h) < 16) {
+                Talk.say(h, "ko.idle", Talk.P.EVENT);
+            }
+        }
+    }
+
+    public void onKnockedHit(ServerPlayer p, DamageSource source) {
+        long now = now();
+        if (now - lastKoHitTick < 6) return;
+        lastKoHitTick = now;
+        koHits++;
+        h.level().broadcastDamageEvent(h, source);
+        if (koHits < 3) {
+            Talk.say(h, koHits == 1 ? "ko.hit1" : "ko.hit2", Talk.P.URGENT);
+            return;
+        }
+        wakeFromKnockout(p);
+    }
+
+    public void onKnockedInteract(ServerPlayer p) {
+        long now = now();
+        if (now - lastPetTick < 20) return;
+        lastPetTick = now;
+        Talk.say(h, "ko.pet", Talk.P.REPLY);
+    }
+
+    public void wakeFromKnockout(ServerPlayer waker) {
+        koHits = 0;
+        h.setKnocked(false);
+        h.standUp();
+        h.setHealth(Math.max(h.getHealth(), 12.0f));
+        h.setAnim(HaroldEntity.ANIM_STRETCH, 30);
+        request(Act.STRETCH, 30);
+        lastHurtTick = now();
+        boolean ownerWoke = waker != null && waker.getUUID().equals(h.getOwnerId());
+        if (koByOwner) {
+            setMood(Mood.GRUMPY, 2400);
+            Talk.sayAngry(h, "ko.wake.by_owner", Talk.P.URGENT);
+        } else {
+            setMood(Mood.CALM, 600);
+            Talk.say(h, ownerWoke ? "ko.wake" : "ko.wake.stranger", Talk.P.URGENT);
+            if (ownerWoke) addAffection(2);
+        }
+        koByOwner = false;
+    }
+
+    /** Котик приносит подарок (как ванильные кошки по утрам). */
+    public void prepareGift() {
+        String[] pool = {"string", "feather", "rabbit_hide", "rotten_flesh", "cod", "salmon", "rabbit_foot", "phantom_membrane", "chicken"};
+        int[] weights = {22, 22, 12, 14, 10, 6, 3, 3, 8};
+        int total = 0;
+        for (int w : weights) total += w;
+        int r = RNG.nextInt(total);
+        String pick = pool[0];
+        for (int i = 0; i < pool.length; i++) {
+            if ((r -= weights[i]) < 0) {
+                pick = pool[i];
+                break;
+            }
+        }
+        net.minecraft.world.item.Item item = net.minecraft.core.registries.BuiltInRegistries.ITEM.get(
+                net.minecraft.resources.ResourceLocation.withDefaultNamespace(pick));
+        giftItem = new ItemStack(item);
+        h.setItemSlot(EquipmentSlot.MAINHAND, giftItem.copy());
+        request(Act.GIFT, 400);
+    }
+
+    public void deliverGift(ServerPlayer owner) {
+        if (giftItem.isEmpty() || !(h.level() instanceof ServerLevel level)) return;
+        h.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+        net.minecraft.world.entity.item.ItemEntity ie = new net.minecraft.world.entity.item.ItemEntity(
+                level, h.getX(), h.getEyeY() - 0.3, h.getZ(), giftItem.copy());
+        Vec3 dir = owner.position().subtract(h.position()).normalize().scale(0.18);
+        ie.setDeltaMovement(dir.x, 0.2, dir.z);
+        ie.setPickUpDelay(10);
+        level.addFreshEntity(ie);
+        String path = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(giftItem.getItem()).getPath();
+        giftItem = ItemStack.EMPTY;
+        h.setAnim(HaroldEntity.ANIM_HAPPY, 30);
+        Talk.say(h, Lines.has("gift." + path) ? "gift." + path : "gift", Talk.P.REPLY);
+        HaroldMemory.Profile pr = profile();
+        if (pr != null && !pr.rememberedEver("first_gift")) {
+            pr.remember("first_gift", path, day());
+            dirty();
+        }
+    }
+
+    /** Подобрать рыбу, которую игрок бросил на землю. */
+    public void eatDroppedFish(net.minecraft.world.entity.item.ItemEntity ie) {
+        if (eatTicks > 0 || !ie.isAlive()) return;
+        ItemStack st = ie.getItem();
+        ItemStack one = st.copyWithCount(1);
+        st.shrink(1);
+        if (st.isEmpty()) ie.discard();
+        else ie.setItem(st);
+        startEating(one, 32);
+        hunger = 0;
+        setMood(Mood.HAPPY, 1200);
+        boolean wasSulking = isSulking();
+        if (wasSulking) forgive();
+        HaroldMemory.Profile pr = profile();
+        if (pr != null) {
+            pr.fishEaten++;
+            pr.sessionFish++;
+            pr.addAffection(wasSulking ? 8 : 4);
+            dirty();
+        }
+        Talk.say(h, wasSulking ? "eat.forgive" : "eat.floor", Talk.P.REPLY);
+        hearts(3);
     }
 
     // ---------- сохранение ----------
