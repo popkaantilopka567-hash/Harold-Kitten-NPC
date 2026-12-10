@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "harold",
+  "version": "${version}",
+  "name": "Гарольд",
+  "description": "Гарольд — капризный, угрюмый, но добрый котёнок-компаньон. Познаёт мир вместе с тобой, всё замечает, всё запоминает и всё комментирует.",
+  "authors": ["Claude (скрипты)"],
+  "contact": {},
+  "license": "MIT",
+  "icon": "assets/harold/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["com.harold.HaroldMod"],
+    "client": ["com.harold.client.HaroldClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.15.11",
+    "minecraft": "~1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

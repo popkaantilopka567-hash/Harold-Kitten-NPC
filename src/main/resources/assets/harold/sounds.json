@@ -1,0 +1,10 @@
+{
+  "meow": {
+    "subtitle": "subtitles.harold.meow",
+    "sounds": ["harold:meow1", "harold:meow2", "harold:meow3"]
+  },
+  "angry": {
+    "subtitle": "subtitles.harold.angry",
+    "sounds": ["harold:angry1", "harold:angry2"]
+  }
+}
