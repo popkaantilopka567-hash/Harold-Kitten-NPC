@@ -9,6 +9,7 @@
   "license": "MIT",
   "icon": "assets/harold/icon.png",
   "environment": "*",
+  "accessWidener": "harold.accesswidener",
   "entrypoints": {
     "main": ["com.harold.HaroldMod"],
     "client": ["com.harold.client.HaroldClient"]

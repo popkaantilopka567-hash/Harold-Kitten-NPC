@@ -148,6 +148,7 @@ public class HaroldEntity extends PathfinderMob {
             this.setShiftKeyDown(false);
             if (getPose() != Pose.SLEEPING) this.setPose(Pose.SLEEPING);
         } else if (this.getPose() == Pose.SLEEPING) {
+            if (isSleeping()) stopSleeping();
             this.setPose(Pose.STANDING);
         }
     }
@@ -159,6 +160,7 @@ public class HaroldEntity extends PathfinderMob {
     /** Встать в обычную позу (сразу, без задержек). */
     public void standUp() {
         if (isKnocked()) return;
+        if (isSleeping()) stopSleeping();
         setSitting(false);
         if (getPose() != Pose.STANDING) setPose(Pose.STANDING);
         if (isShiftKeyDown()) setShiftKeyDown(false);
@@ -202,7 +204,13 @@ public class HaroldEntity extends PathfinderMob {
     /** В отключке ИИ не работает вообще. */
     @Override
     protected boolean isImmobile() {
-        return isKnocked() || super.isImmobile();
+        return isKnocked() || isSleeping() || super.isImmobile();
+    }
+
+    /** Монстры не трогают его, пока он в отключке. */
+    @Override
+    public boolean canBeSeenAsEnemy() {
+        return !isKnocked() && super.canBeSeenAsEnemy();
     }
 
     @Override
@@ -330,5 +338,6 @@ public class HaroldEntity extends PathfinderMob {
         setSitting(tag.getBoolean("HaroldSitting"));
         if (tag.getBoolean("HaroldKnocked")) setKnocked(true);
         brain.load(tag);
+        brain.restoreHand();
     }
 }

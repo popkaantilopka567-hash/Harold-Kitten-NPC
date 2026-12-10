@@ -62,11 +62,12 @@ public class HaroldBrain {
     private ItemStack eating = ItemStack.EMPTY;
 
     private int secondCounter;
+    private int bedIdle;
 
     public enum Act {
         FOLLOW, IDLE, LOOK_AROUND, STARE, SNIFF, SIT, NAP, WANDER, CHASE, GROOM,
         SULK, HOP, CROUCH_GREET, BEG, HIDE, NAP_NEAR, GO_TO,
-        FLINCH, SHUFFLE, SHELTER, COZY, ZOOMIES, RUB, WATCH_POS, FISH_WATCH, HISS, GIFT, WAVE, STRETCH, EAT_DROPPED
+        FLINCH, SHUFFLE, SHELTER, COZY, ZOOMIES, RUB, WATCH_POS, FISH_WATCH, HISS, GIFT, WAVE, STRETCH, EAT_DROPPED, PICKUP, PILLAR, BED_SLEEP, WORK
     }
 
     // отключка
@@ -177,6 +178,18 @@ public class HaroldBrain {
             if (tooFar) h.setTarget(null);
         }
 
+        // спит в кровати, а хозяин уже встал — тоже встаёт
+        if (h.isSleeping()) {
+            ServerPlayer o = h.getOwnerPlayer();
+            if (o == null || !o.isSleeping()) {
+                if (++bedIdle > 4) {
+                    h.stopSleeping();
+                    h.standUp();
+                    bedIdle = 0;
+                }
+            } else bedIdle = 0;
+        }
+
         // голод растёт примерно на 1 в 30 секунд
         if (now % 600 < 20) hunger = Math.min(100, hunger + 1);
         // скука растёт, если с ним не играют
@@ -197,8 +210,8 @@ public class HaroldBrain {
                     h.getX(), h.getEyeY() - 0.2, h.getZ(), 5, 0.12, 0.08, 0.12, 0.04);
         }
         if (eatTicks <= 0) {
-            h.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
             eating = ItemStack.EMPTY;
+            restoreHand();
             level.playSound(null, h.blockPosition(), SoundEvents.PLAYER_BURP, SoundSource.NEUTRAL, 0.35f, 1.6f);
         }
     }
@@ -260,7 +273,7 @@ public class HaroldBrain {
         if (att instanceof LivingEntity mob) {
             setMood(Mood.ANGRY, 300);
             if (h.getTarget() == null && mob instanceof net.minecraft.world.entity.monster.Enemy
-                    && !(mob instanceof net.minecraft.world.entity.monster.Creeper)) h.setTarget(mob);
+                    && !(mob instanceof net.minecraft.world.entity.monster.Creeper) && canFight()) h.setTarget(mob);
             Talk.sayAngry(h, "hit.mob", Talk.P.EVENT, "mob", WorldWatcher.mobName(mob));
         } else if (source.is(DamageTypeTags.IS_FIRE)) {
             Talk.sayAngry(h, "hurt.fire", Talk.P.EVENT);
@@ -343,6 +356,10 @@ public class HaroldBrain {
             toggleStay(p);
             return;
         }
+        if (p.isShiftKeyDown() && isOwner && !stack.isEmpty()) {
+            enchant(p, false);
+            return;
+        }
         if (stack.isEmpty()) {
             pet(p, now, isOwner);
             return;
@@ -373,6 +390,7 @@ public class HaroldBrain {
         if (pr != null && isOwner) {
             pr.fishEaten++;
             pr.sessionFish++;
+            pr.pendingXp += 2;
             pr.addAffection(wasSulking ? 10 : 6);
             if (pr.fishEaten == 1) pr.remember("first_fish", "", day());
             else if (pr.fishEaten % 15 == 0) pr.remember("fish_feast", String.valueOf(pr.fishEaten), day());
@@ -434,6 +452,11 @@ public class HaroldBrain {
         } else {
             Talk.soundOnly(h, false);
         }
+        if (isOwner && pr != null && pr.has(Skills.PURR) && now - lastPurrBuff > 600) {
+            lastPurrBuff = now;
+            p.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.REGENERATION, 120, 0));
+            HaroldManager.schedule(40, () -> Talk.say(h, "skill.purr", Talk.P.EVENT));
+        }
     }
 
     public void toggleStay(ServerPlayer p) {
@@ -492,7 +515,9 @@ public class HaroldBrain {
             dirty();
         }
         eatTicks = 0;
-        h.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+        if (job != null) stopJob(false);
+        if (!giftItem.isEmpty()) { bagAdd(giftItem); giftItem = ItemStack.EMPTY; }
+        restoreHand();
         h.getNavigation().stop();
         h.setTarget(null);
         h.setSprinting(false);
@@ -588,7 +613,7 @@ public class HaroldBrain {
 
     public void deliverGift(ServerPlayer owner) {
         if (giftItem.isEmpty() || !(h.level() instanceof ServerLevel level)) return;
-        h.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+        restoreHand();
         net.minecraft.world.entity.item.ItemEntity ie = new net.minecraft.world.entity.item.ItemEntity(
                 level, h.getX(), h.getEyeY() - 0.3, h.getZ(), giftItem.copy());
         Vec3 dir = owner.position().subtract(h.position()).normalize().scale(0.18);
@@ -630,6 +655,364 @@ public class HaroldBrain {
         hearts(3);
     }
 
+    // ---------- снаряжение и сумка ----------
+    public ItemStack weapon = ItemStack.EMPTY;
+    public final java.util.List<ItemStack> bag = new java.util.ArrayList<>();
+    private long lastPurrBuff = -10000;
+
+    /** Вооружён ли: оружие в лапе или хоть какая-то броня. */
+    public boolean isArmed() {
+        if (!weapon.isEmpty()) return true;
+        for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
+            if (!h.getItemBySlot(slot).isEmpty()) return true;
+        }
+        return false;
+    }
+
+    /** Будет ли драться с монстрами (а не убегать). */
+    public boolean canFight() {
+        HaroldMemory.Profile pr = profile();
+        if (pr != null && pr.has(Skills.RECKLESS)) return true; // безбашенный — дерётся всегда
+        boolean brave = pr != null && pr.has(Skills.BRAVE);
+        return (isArmed() || brave) && h.getHealth() > h.getMaxHealth() * 0.33f;
+    }
+
+    /** Вернуть в лапу оружие (после еды/подарка). */
+    public void restoreHand() {
+        h.setItemSlot(EquipmentSlot.MAINHAND, weapon.isEmpty() ? ItemStack.EMPTY : weapon.copy());
+    }
+
+    public static boolean isWeapon(ItemStack s) {
+        net.minecraft.world.item.Item i = s.getItem();
+        return i instanceof net.minecraft.world.item.SwordItem || i instanceof net.minecraft.world.item.AxeItem
+                || i instanceof net.minecraft.world.item.TridentItem || i instanceof net.minecraft.world.item.MaceItem;
+    }
+
+    private static float weaponScore(ItemStack s) {
+        net.minecraft.world.item.Item i = s.getItem();
+        if (i instanceof net.minecraft.world.item.TridentItem) return 8;
+        if (i instanceof net.minecraft.world.item.MaceItem) return 7;
+        if (i instanceof net.minecraft.world.item.TieredItem t) {
+            return t.getTier().getAttackDamageBonus() + (i instanceof net.minecraft.world.item.SwordItem ? 4 : 3);
+        }
+        return 1;
+    }
+
+    public int bagCount() {
+        return bag.size();
+    }
+
+    /** Положить в сумку (с объединением стопок). Возвращает остаток. */
+    public ItemStack bagAdd(ItemStack stack) {
+        ItemStack rest = stack.copy();
+        for (ItemStack b : bag) {
+            if (rest.isEmpty()) break;
+            if (ItemStack.isSameItemSameComponents(b, rest) && b.getCount() < b.getMaxStackSize()) {
+                int move = Math.min(rest.getCount(), b.getMaxStackSize() - b.getCount());
+                b.grow(move);
+                rest.shrink(move);
+            }
+        }
+        int size = Skills.bagSize(profile());
+        while (!rest.isEmpty() && bag.size() < size) {
+            int move = Math.min(rest.getCount(), rest.getMaxStackSize());
+            bag.add(rest.split(move));
+        }
+        return rest;
+    }
+
+    /** Подобрать вещь, которую бросил игрок: броню надеть, оружие взять в лапу, остальное — в сумку. */
+    public boolean pickUp(net.minecraft.world.entity.item.ItemEntity ie) {
+        if (!ie.isAlive()) return false;
+        ItemStack st = ie.getItem();
+        if (st.getItem() instanceof net.minecraft.world.item.ArmorItem armor) {
+            EquipmentSlot slot = armor.getEquipmentSlot();
+            ItemStack cur = h.getItemBySlot(slot);
+            int curDef = cur.getItem() instanceof net.minecraft.world.item.ArmorItem ca ? ca.getDefense() : -1;
+            if (cur.isEmpty() || armor.getDefense() > curDef) {
+                if (!cur.isEmpty()) h.spawnAtLocation(cur);
+                h.setItemSlot(slot, st.split(1));
+                h.setDropChance(slot, 1.0f);
+                finishPickup(ie, st);
+                Talk.say(h, cur.isEmpty() ? "pickup.armor" : "pickup.armor.better", Talk.P.REPLY,
+                        "item", h.getItemBySlot(slot).getHoverName().getString().toLowerCase());
+                pickupSound();
+                return true;
+            }
+        } else if (isWeapon(st)) {
+            if (weapon.isEmpty() || weaponScore(st) > weaponScore(weapon)) {
+                if (!weapon.isEmpty()) h.spawnAtLocation(weapon);
+                weapon = st.split(1);
+                if (eatTicks <= 0 && giftItem.isEmpty()) restoreHand();
+                finishPickup(ie, st);
+                Talk.say(h, "pickup.weapon", Talk.P.REPLY, "item", weapon.getHoverName().getString().toLowerCase());
+                pickupSound();
+                return true;
+            }
+        }
+        String name = st.getHoverName().getString().toLowerCase();
+        ItemStack rest = bagAdd(st);
+        if (rest.getCount() == st.getCount()) {
+            Talk.say(h, "pickup.full", Talk.P.REPLY);
+            return false;
+        }
+        if (rest.isEmpty()) ie.discard();
+        else ie.setItem(rest);
+        Talk.say(h, "pickup.item", Talk.P.REPLY, "item", name);
+        pickupSound();
+        return true;
+    }
+
+    private void finishPickup(net.minecraft.world.entity.item.ItemEntity ie, ItemStack st) {
+        if (st.isEmpty()) ie.discard();
+        else ie.setItem(st);
+    }
+
+    private void pickupSound() {
+        h.level().playSound(null, h.blockPosition(), SoundEvents.ITEM_PICKUP, SoundSource.NEUTRAL, 0.3f, 1.4f);
+        h.setAnim(HaroldEntity.ANIM_HAPPY, 20);
+    }
+
+    /** Отдать всё из сумки хозяину. */
+    public void giveBack(ServerPlayer owner) {
+        if (bag.isEmpty()) {
+            Talk.say(h, "give.empty", Talk.P.REPLY);
+            return;
+        }
+        for (ItemStack st : bag) tossTo(owner, st);
+        bag.clear();
+        Talk.say(h, "give.back", Talk.P.REPLY);
+    }
+
+    /** Снять броню и оружие. */
+    public void dropGear(ServerPlayer owner) {
+        boolean any = false;
+        for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
+            ItemStack cur = h.getItemBySlot(slot);
+            if (!cur.isEmpty()) {
+                tossTo(owner, cur.copy());
+                h.setItemSlot(slot, ItemStack.EMPTY);
+                any = true;
+            }
+        }
+        if (!weapon.isEmpty()) {
+            tossTo(owner, weapon);
+            weapon = ItemStack.EMPTY;
+            restoreHand();
+            any = true;
+        }
+        Talk.say(h, any ? "gear.off" : "gear.none", Talk.P.REPLY);
+    }
+
+    private void tossTo(ServerPlayer owner, ItemStack st) {
+        if (!(h.level() instanceof ServerLevel level) || st.isEmpty()) return;
+        net.minecraft.world.entity.item.ItemEntity ie = new net.minecraft.world.entity.item.ItemEntity(
+                level, h.getX(), h.getEyeY() - 0.3, h.getZ(), st.copy());
+        Vec3 dir = owner.position().subtract(h.position()).normalize().scale(0.2);
+        ie.setDeltaMovement(dir.x, 0.25, dir.z);
+        ie.setPickUpDelay(15);
+        level.addFreshEntity(ie);
+    }
+
+    /** Есть ли в сумке блок, из которого можно строиться вверх. */
+    public boolean hasBuildingBlock() {
+        return findBuildingBlock() >= 0;
+    }
+
+    private int findBuildingBlock() {
+        for (int i = 0; i < bag.size(); i++) {
+            ItemStack st = bag.get(i);
+            if (st.getItem() instanceof net.minecraft.world.item.BlockItem bi) {
+                net.minecraft.world.level.block.Block b = bi.getBlock();
+                if (b instanceof net.minecraft.world.level.block.EntityBlock || b instanceof net.minecraft.world.level.block.FallingBlock) continue;
+                if (b.defaultBlockState().isCollisionShapeFullBlock(h.level(), h.blockPosition())) return i;
+            }
+        }
+        return -1;
+    }
+
+    /** Поставить блок из сумки в клетку. */
+    public boolean placeBuildingBlock(BlockPos pos) {
+        int i = findBuildingBlock();
+        if (i < 0) return false;
+        ItemStack st = bag.get(i);
+        net.minecraft.world.level.block.state.BlockState state = ((net.minecraft.world.item.BlockItem) st.getItem()).getBlock().defaultBlockState();
+        if (!h.level().getBlockState(pos).canBeReplaced()) return false;
+        h.level().setBlock(pos, state, 3);
+        h.level().playSound(null, pos, state.getSoundType().getPlaceSound(), SoundSource.BLOCKS, 1.0f, 0.9f);
+        h.swing(InteractionHand.MAIN_HAND);
+        st.shrink(1);
+        if (st.isEmpty()) bag.remove(i);
+        return true;
+    }
+
+    /** Ангел-хранитель: принял смертельный удар на себя. */
+    public void sacrificeForOwner() {
+        HaroldMemory.Profile pr = profile();
+        if (pr != null) {
+            pr.remember("angel", "", day());
+            pr.addAffection(10);
+            dirty();
+        }
+        eatTicks = 0;
+        restoreHand();
+        h.getNavigation().stop();
+        h.setTarget(null);
+        h.setKnocked(true);
+        koHits = 0;
+        knockedAt = now();
+        lastKoTalk = now();
+        koByOwner = false;
+        if (h.level() instanceof ServerLevel level) {
+            level.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, h.getX(), h.getY() + 0.8, h.getZ(), 40, 0.5, 0.8, 0.5, 0.4);
+        }
+        Talk.say(h, "skill.angel", Talk.P.URGENT);
+    }
+
+    // ---------- работа (Добытчик / Копатель) ----------
+    public WorkJob job;
+    public boolean autoMine = true;
+    public final java.util.List<ItemStack> haul = new java.util.ArrayList<>();
+    public long jobCooldownUntil;
+
+    public ItemStack findPickaxe() {
+        if (weapon.getItem() instanceof net.minecraft.world.item.PickaxeItem) return weapon;
+        ItemStack best = ItemStack.EMPTY;
+        float bs = -1;
+        for (ItemStack st : bag) {
+            if (st.getItem() instanceof net.minecraft.world.item.PickaxeItem pi && pi.getTier().getSpeed() > bs) {
+                bs = pi.getTier().getSpeed();
+                best = st;
+            }
+        }
+        return best;
+    }
+
+    /** Начать работу. Возвращает группу реплики-ответа. */
+    public String startJob(WorkJob.Kind kind, String oreFilter, int want, boolean auto) {
+        HaroldMemory.Profile pr = profile();
+        if (pr == null || !pr.has(Skills.GATHERER)) return "work.noskill";
+        if (kind.needsPickaxe() && !pr.has(Skills.MINER)) return "work.noskill.miner";
+        if (h.isKnocked()) return null;
+        if (job != null) stopJob(false);
+        WorkJob j = new WorkJob(kind, oreFilter, want, auto, h.blockPosition());
+        if (!j.equipTool(h)) return "work.nopick";
+        job = j;
+        h.standUp();
+        stay = false;
+        return auto ? "work.auto_ore" : "work.start";
+    }
+
+    /** Закончить работу: инструмент обратно в сумку, добычу — нести игроку. */
+    public void stopJob(boolean announce) {
+        if (job == null) return;
+        WorkJob j = job;
+        job = null;
+        j.releaseTool(h);
+        haul.addAll(j.haul);
+        jobCooldownUntil = now() + (j.auto ? 600 : 100);
+        if (!announce) return;
+        if (j.haul.isEmpty()) {
+            if (j.kind.needsPickaxe() && j.rejectedByTool > 0) Talk.say(h, "work.weakpick", Talk.P.EVENT);
+            else if (!j.auto) Talk.say(h, "work.nothing", Talk.P.EVENT, "what", j.kind.gen);
+        } else {
+            Talk.say(h, j.auto ? "work.auto_done" : "work.done", Talk.P.EVENT, "n", String.valueOf(j.got), "what", j.kind.gen);
+        }
+    }
+
+    public void deliverHaul(ServerPlayer owner) {
+        if (haul.isEmpty()) return;
+        for (ItemStack st : haul) tossTo(owner, st);
+        haul.clear();
+        h.setAnim(HaroldEntity.ANIM_HAPPY, 25);
+        Talk.say(h, "work.deliver", Talk.P.REPLY);
+    }
+
+    // ---------- Чародей ----------
+    private long lastEnchant = -10000;
+    public static final int ENCHANT_COST = 5;
+
+    /** Зачаровать предмет игрока (в руке) или своё снаряжение — за опыт игрока. */
+    public void enchant(ServerPlayer p, boolean ownGear) {
+        HaroldMemory.Profile pr = profile();
+        if (pr == null || !pr.has(Skills.ENCHANTER)) {
+            Talk.say(h, "enchant.noskill", Talk.P.REPLY);
+            return;
+        }
+        long now = now();
+        if (now - lastEnchant < 300) {
+            Talk.say(h, "enchant.cooldown", Talk.P.REPLY);
+            return;
+        }
+        ItemStack target = ItemStack.EMPTY;
+        EquipmentSlot gearSlot = null;
+        if (ownGear) {
+            for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.MAINHAND, EquipmentSlot.CHEST, EquipmentSlot.HEAD, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
+                ItemStack st = slot == EquipmentSlot.MAINHAND ? weapon : h.getItemBySlot(slot);
+                if (!st.isEmpty() && st.isEnchantable() && !st.isEnchanted()) {
+                    target = st;
+                    gearSlot = slot;
+                    break;
+                }
+            }
+            if (target.isEmpty()) {
+                Talk.say(h, "enchant.nothing_own", Talk.P.REPLY);
+                return;
+            }
+        } else {
+            target = p.getMainHandItem();
+            if (target.isEmpty()) {
+                Talk.say(h, "enchant.empty", Talk.P.REPLY);
+                return;
+            }
+            if (!target.isEnchantable() || target.isEnchanted()) {
+                Talk.say(h, "enchant.cant", Talk.P.REPLY, "item", target.getHoverName().getString().toLowerCase());
+                return;
+            }
+        }
+        boolean creative = p.getAbilities().instabuild;
+        if (!creative && p.experienceLevel < ENCHANT_COST) {
+            Talk.say(h, "enchant.no_xp", Talk.P.REPLY, "n", String.valueOf(ENCHANT_COST), "val", String.valueOf(p.experienceLevel));
+            return;
+        }
+        var reg = p.server.registryAccess();
+        var set = reg.registryOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT)
+                .getTag(net.minecraft.tags.EnchantmentTags.IN_ENCHANTING_TABLE);
+        int power = 4 + RNG.nextInt(7); // слабые чары, как на столе 1-го уровня
+        boolean split = !ownGear && target.getCount() > 1;
+        ItemStack toEnchant = split ? target.copyWithCount(1) : target;
+        ItemStack result = net.minecraft.world.item.enchantment.EnchantmentHelper.enchantItem(h.getRandom(), toEnchant, power, reg, set);
+        if (!result.isEnchanted() && !result.is(Items.ENCHANTED_BOOK)) {
+            Talk.say(h, "enchant.fail", Talk.P.REPLY);
+            return;
+        }
+        lastEnchant = now;
+        if (!creative) p.giveExperienceLevels(-ENCHANT_COST);
+        if (ownGear) {
+            if (gearSlot == EquipmentSlot.MAINHAND) {
+                weapon = result;
+                restoreHand();
+            } else {
+                h.setItemSlot(gearSlot, result);
+            }
+        } else if (split) {
+            target.shrink(1);
+            if (!p.getInventory().add(result)) p.drop(result, false);
+        } else {
+            p.setItemInHand(InteractionHand.MAIN_HAND, result);
+        }
+        h.swing(InteractionHand.MAIN_HAND);
+        h.setAnim(HaroldEntity.ANIM_WAVE, 30);
+        if (h.level() instanceof ServerLevel level) {
+            level.sendParticles(ParticleTypes.ENCHANT, p.getX(), p.getY() + 1.2, p.getZ(), 60, 0.6, 0.8, 0.6, 0.6);
+            level.sendParticles(ParticleTypes.ENCHANT, h.getX(), h.getY() + 0.8, h.getZ(), 30, 0.3, 0.5, 0.3, 0.6);
+            level.playSound(null, h.blockPosition(), SoundEvents.ENCHANTMENT_TABLE_USE, SoundSource.PLAYERS, 1.0f, 1.2f);
+        }
+        if (pr != null) pr.pendingXp += 2;
+        Talk.say(h, ownGear ? "enchant.done_own" : "enchant.done", Talk.P.REPLY,
+                "item", result.getHoverName().getString().toLowerCase(), "n", String.valueOf(ENCHANT_COST));
+    }
+
     // ---------- сохранение ----------
     public void save(CompoundTag tag) {
         CompoundTag b = new CompoundTag();
@@ -638,6 +1021,20 @@ public class HaroldBrain {
         b.putInt("Hunger", hunger);
         b.putInt("Boredom", boredom);
         b.putString("Mood", mood.name());
+        try {
+            var reg = h.registryAccess();
+            if (!weapon.isEmpty()) b.put("Weapon", weapon.save(reg));
+            net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
+            for (ItemStack st : bag) if (!st.isEmpty()) list.add(st.save(reg));
+            if (job != null && !job.bagTool().isEmpty()) list.add(job.bagTool().save(reg));
+            b.put("Bag", list);
+            net.minecraft.nbt.ListTag hl = new net.minecraft.nbt.ListTag();
+            for (ItemStack st : haul) if (!st.isEmpty()) hl.add(st.save(reg));
+            if (job != null) for (ItemStack st : job.haul) if (!st.isEmpty()) hl.add(st.save(reg));
+            b.put("Haul", hl);
+            b.putBoolean("AutoMine", autoMine);
+        } catch (Exception ignored) {
+        }
         tag.put("HaroldBrain", b);
     }
 
@@ -654,5 +1051,17 @@ public class HaroldBrain {
         }
         if (mood == Mood.SULKING || mood == Mood.ANGRY) mood = Mood.GRUMPY;
         moodUntil = 0;
+        try {
+            var reg = h.registryAccess();
+            weapon = b.contains("Weapon") ? ItemStack.parse(reg, b.get("Weapon")).orElse(ItemStack.EMPTY) : ItemStack.EMPTY;
+            bag.clear();
+            net.minecraft.nbt.ListTag list = b.getList("Bag", net.minecraft.nbt.Tag.TAG_COMPOUND);
+            for (int i = 0; i < list.size(); i++) ItemStack.parse(reg, list.get(i)).ifPresent(bag::add);
+            haul.clear();
+            net.minecraft.nbt.ListTag hl = b.getList("Haul", net.minecraft.nbt.Tag.TAG_COMPOUND);
+            for (int i = 0; i < hl.size(); i++) ItemStack.parse(reg, hl.get(i)).ifPresent(haul::add);
+            autoMine = !b.contains("AutoMine") || b.getBoolean("AutoMine");
+        } catch (Exception ignored) {
+        }
     }
 }

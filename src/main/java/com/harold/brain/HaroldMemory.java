@@ -55,6 +55,12 @@ public class HaroldMemory extends SavedData {
         public boolean lastHaroldDied, lastKilledByOwner, lastLeftAtNight, lastSulking;
         public String lastDeathCause = "";
 
+        // навыки Гарольда
+        public int haroldLevel, haroldXp, skillPoints;
+        public final Set<String> skills = new LinkedHashSet<>();
+        public long lastAngelDay = -1;
+        public transient int pendingXp;
+
         public final Set<String> known = new LinkedHashSet<>();
         public final List<String> events = new ArrayList<>();   // "ключ|значение|день"
         public CompoundTag haroldData;                         // снимок Гарольда, пока игрока нет
@@ -69,7 +75,13 @@ public class HaroldMemory extends SavedData {
 
         /** true, если Гарольд узнал что-то новое. */
         public boolean learn(String key) {
-            return known.add(key);
+            boolean added = known.add(key);
+            if (added) pendingXp += 3;
+            return added;
+        }
+
+        public boolean has(String skill) {
+            return skills.contains(skill);
         }
 
         public boolean knows(String key) {
@@ -130,6 +142,13 @@ public class HaroldMemory extends SavedData {
             t.putBoolean("LNight", lastLeftAtNight);
             t.putBoolean("LSulk", lastSulking);
             t.putString("LCause", lastDeathCause);
+            t.putInt("HLevel", haroldLevel);
+            t.putInt("HXp", haroldXp);
+            t.putInt("HPoints", skillPoints);
+            t.putLong("AngelDay", lastAngelDay);
+            ListTag sk = new ListTag();
+            for (String s : skills) sk.add(StringTag.valueOf(s));
+            t.put("Skills", sk);
             ListTag k = new ListTag();
             for (String s : known) k.add(StringTag.valueOf(s));
             t.put("Known", k);
@@ -168,6 +187,12 @@ public class HaroldMemory extends SavedData {
             p.lastLeftAtNight = t.getBoolean("LNight");
             p.lastSulking = t.getBoolean("LSulk");
             p.lastDeathCause = t.getString("LCause");
+            p.haroldLevel = t.getInt("HLevel");
+            p.haroldXp = t.getInt("HXp");
+            p.skillPoints = t.getInt("HPoints");
+            p.lastAngelDay = t.contains("AngelDay") ? t.getLong("AngelDay") : -1;
+            ListTag sk = t.getList("Skills", Tag.TAG_STRING);
+            for (int i = 0; i < sk.size(); i++) p.skills.add(sk.getString(i));
             ListTag k = t.getList("Known", Tag.TAG_STRING);
             for (int i = 0; i < k.size(); i++) p.known.add(k.getString(i));
             ListTag ev = t.getList("Events", Tag.TAG_STRING);

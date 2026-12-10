@@ -13,6 +13,10 @@ base {
 repositories {
 }
 
+loom {
+    accessWidenerPath = file("src/main/resources/harold.accesswidener")
+}
+
 dependencies {
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     mappings loom.officialMojangMappings()

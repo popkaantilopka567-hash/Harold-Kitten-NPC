@@ -123,6 +123,7 @@ public final class HaroldManager {
         h.setOwnerId(player.getUUID());
         h.setCustomName(null);
         h.setKnocked(false);
+        Skills.apply(h, pr);
         if (h.getHealth() < 10f) h.setHealth(Math.max(10f, h.getMaxHealth() * 0.6f));
         h.brain.stay = false;
         h.standUp();
@@ -292,6 +293,11 @@ public final class HaroldManager {
                 }
             }
 
+            if (pr.pendingXp > 0) {
+                int xp = pr.pendingXp;
+                pr.pendingXp = 0;
+                Skills.addXp(h, pr, xp);
+            }
             WorldWatcher.tickSecond(p, h, pr);
 
             if (tick % 600 == 0) {
@@ -361,6 +367,25 @@ public final class HaroldManager {
                 && level.getFluidState(q).isEmpty()
                 && level.getFluidState(q.below()).isEmpty()
                 && !level.getBlockState(q.below()).is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK);
+    }
+
+    public static boolean softPaws(ServerPlayer p) {
+        HaroldEntity h = get(p);
+        if (h == null || h.isKnocked() || h.level() != p.level() || h.distanceTo(p) > 12) return false;
+        return profile(p).has(Skills.SOFT_PAWS);
+    }
+
+    public static boolean tryAngelSave(ServerPlayer p) {
+        HaroldEntity h = get(p);
+        if (h == null || h.isKnocked() || h.level() != p.level() || h.distanceTo(p) > 24) return false;
+        HaroldMemory.Profile pr = profile(p);
+        if (!pr.has(Skills.ANGEL)) return false;
+        long day = p.level().getDayTime() / 24000L;
+        if (pr.lastAngelDay == day) return false;
+        pr.lastAngelDay = day;
+        HaroldMemory.get(p.server).setDirty();
+        h.brain.sacrificeForOwner();
+        return true;
     }
 
     public static Collection<HaroldEntity> all() {

@@ -49,6 +49,10 @@ public class HaroldMod implements ModInitializer {
 
         PayloadTypeRegistry.playS2C().register(SubtitlePayload.TYPE, SubtitlePayload.CODEC);
         PayloadTypeRegistry.playC2S().register(CallPayload.TYPE, CallPayload.CODEC);
+        PayloadTypeRegistry.playS2C().register(com.harold.net.SkillSyncPayload.TYPE, com.harold.net.SkillSyncPayload.CODEC);
+        PayloadTypeRegistry.playC2S().register(com.harold.net.SkillActionPayload.TYPE, com.harold.net.SkillActionPayload.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(com.harold.net.SkillActionPayload.TYPE,
+                (payload, context) -> context.player().server.execute(() -> com.harold.brain.Skills.onAction(context.player(), payload.action())));
         ServerPlayNetworking.registerGlobalReceiver(CallPayload.TYPE,
                 (payload, context) -> context.player().server.execute(() -> HaroldManager.onCall(context.player())));
 

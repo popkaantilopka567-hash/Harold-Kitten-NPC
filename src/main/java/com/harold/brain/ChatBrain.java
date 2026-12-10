@@ -21,6 +21,9 @@ public final class ChatBrain {
 
     // порядок важен: первые совпадения выигрывают
     private static final List<Topic> TOPICS = List.of(
+            new Topic("cmd.undress", new String[]{"сними броню", "разденься", "сними меч", "отдай броню", "сними всё", "сними все"}),
+            new Topic("cmd.give", new String[]{"отдай", "верни", "что в сумке", "выложи", "давай вещи"}),
+            new Topic("chat.skills", new String[]{"навык", "уровень", "сколько опыта", "прокачк"}),
             new Topic("cmd.follow", new String[]{"за мной", "пошли", "пойдем", "погнали", "идем со мной", "идём"}),
             new Topic("cmd.stay", new String[]{"стой", "жди", "останься", "стоять", "сторожи", "подожди"}),
             new Topic("cmd.come", new String[]{"иди сюда", "ко мне", "сюда", "кс-кс", "кс кс", "кыс"}),
@@ -79,6 +82,9 @@ public final class ChatBrain {
         boolean many = p.server.getPlayerCount() > 1;
         if (!named && many && RNG.nextFloat() < 0.6f) return;
 
+        // работа и чары разбираются отдельно — там важны и глагол, и ресурс
+        if (handleWork(p, h, msg, raw)) return;
+
         Topic topic = null;
         for (Topic t : TOPICS) {
             for (String stem : t.stems) {
@@ -113,6 +119,15 @@ public final class ChatBrain {
                 if (b.isSulking() && RNG.nextFloat() < 0.5f) { reply(h, "call.sulk", delay); return; }
                 b.request(HaroldBrain.Act.FOLLOW, 0);
                 reply(h, "cmd.follow", delay);
+            }
+            case "cmd.give" -> HaroldManager.schedule(delay, () -> b.giveBack(p));
+            case "cmd.undress" -> HaroldManager.schedule(delay, () -> b.dropGear(p));
+            case "chat.skills" -> {
+                HaroldMemory.Profile pr = b.profile();
+                if (pr != null) {
+                    HaroldManager.schedule(delay, () -> Talk.say(h, "chat.skills", Talk.P.REPLY,
+                            "n", String.valueOf(pr.haroldLevel), "val", String.valueOf(pr.skillPoints)));
+                }
             }
             case "cmd.stay" -> {
                 b.stay = true;
@@ -198,6 +213,89 @@ public final class ChatBrain {
                 else reply(h, id, delay);
             }
         }
+    }
+
+    private static final String[] WORK_VERBS = {"добу", "добы", "наруб", "руби", "накопа", "выкопа", "копни", "собери", "собирай",
+            "принес", "принеси", "нарв", "набери", "натаскай", "наковыряй", "добывай", "намайни", "майни", "насобирай"};
+
+    /** Команды работы ("накопай песка 20"), чары ("зачаруй"), автокопание ("копай сам" / "не копай"), отмена. */
+    private static boolean handleWork(ServerPlayer p, HaroldEntity h, String msg, String raw) {
+        HaroldBrain b = h.brain;
+        int delay = 15 + RNG.nextInt(20);
+
+        if (msg.contains("зачаруй") || msg.contains("зачаровать") || msg.contains("зачарь")) {
+            boolean own = msg.contains("свою") || msg.contains("свой") || msg.contains("себе") || msg.contains("своё") || msg.contains("свое");
+            HaroldManager.schedule(delay, () -> b.enchant(p, own));
+            return true;
+        }
+        if (msg.contains("не копай") || msg.contains("не майни") || msg.contains("хватит копать сам")) {
+            b.autoMine = false;
+            reply(h, "work.automine.off", delay);
+            return true;
+        }
+        if (msg.contains("копай сам") || msg.contains("майни сам") || msg.contains("копай руду сам")) {
+            b.autoMine = true;
+            reply(h, "work.automine.on", delay);
+            return true;
+        }
+        if (b.job != null && (msg.contains("хватит") || msg.contains("стоп") || msg.contains("отмена") || msg.contains("прекрати")
+                || msg.contains("брось") || stemMatchPublic(msg, "стой"))) {
+            HaroldManager.schedule(delay, () -> b.stopJob(true));
+            return true;
+        }
+
+        boolean verb = false;
+        for (String v : WORK_VERBS) if (msg.contains(v)) { verb = true; break; }
+        if (!verb) return false;
+
+        WorkJob.Kind kind = null;
+        String ore = null;
+        int want;
+        if (msg.contains("дерев") || msg.contains("бревн") || msg.contains("брёвн") || msg.contains("древесин") || msg.contains("дров")) kind = WorkJob.Kind.WOOD;
+        else if (msg.contains("земл") || msg.contains("грязь") || msg.contains("грязи")) kind = WorkJob.Kind.DIRT;
+        else if (msg.contains("песок") || msg.contains("песк") || msg.contains("песочк")) kind = WorkJob.Kind.SAND;
+        else if (msg.contains("гравий") || msg.contains("гравия") || msg.contains("гравия")) kind = WorkJob.Kind.GRAVEL;
+        else if (msg.contains("глин")) kind = WorkJob.Kind.CLAY;
+        else if (msg.contains("цвет")) kind = WorkJob.Kind.FLOWERS;
+        else if (msg.contains("камн") || msg.contains("камен") || msg.contains("камень") || msg.contains("булыжн")) kind = WorkJob.Kind.STONE;
+        else if (msg.contains("вещи") || msg.contains("предмет") || msg.contains("лут") || msg.contains("дроп") || msg.contains("всё с земли") || msg.contains("все с земли")) kind = WorkJob.Kind.ITEMS;
+        else {
+            String[][] ores = {{"угл", "coal"}, {"уголь", "coal"}, {"желез", "iron"}, {"медь", "copper"}, {"меди", "copper"}, {"медн", "copper"}, {"золот", "gold"},
+                    {"алмаз", "diamond"}, {"изумруд", "emerald"}, {"редстоун", "redstone"}, {"красн", "redstone"},
+                    {"лазурит", "lapis"}, {"кварц", "quartz"}, {"обломк", "ancient_debris"}, {"незерит", "ancient_debris"}, {"руд", null}};
+            for (String[] o : ores) {
+                if (msg.contains(o[0])) {
+                    kind = WorkJob.Kind.ORE;
+                    ore = o[1];
+                    break;
+                }
+            }
+        }
+        if (kind == null) return false;
+
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{1,3})").matcher(msg);
+        if (m.find()) want = Math.max(1, Math.min(128, Integer.parseInt(m.group(1))));
+        else want = switch (kind) {
+            case WOOD -> 16;
+            case DIRT, SAND, STONE -> 32;
+            case GRAVEL, CLAY -> 16;
+            case ORE -> 12;
+            case FLOWERS -> 8;
+            case ITEMS -> 999;
+        };
+        final WorkJob.Kind k = kind;
+        final String oreF = ore;
+        final int w = want;
+        HaroldManager.schedule(delay, () -> {
+            if (h.isRemoved()) return;
+            String res = b.startJob(k, oreF, w, false);
+            if (res != null) Talk.say(h, res, Talk.P.REPLY, "what", k.gen, "n", String.valueOf(w));
+        });
+        return true;
+    }
+
+    static boolean stemMatchPublic(String msg, String stem) {
+        return stemMatch(msg, stem);
     }
 
     private static String howAreYou(HaroldBrain b) {

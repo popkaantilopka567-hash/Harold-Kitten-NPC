@@ -5,6 +5,7 @@ import net.fabricmc.fabric.api.entity.event.v1.EntitySleepEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
@@ -43,9 +44,28 @@ public final class EventHooks {
         });
 
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
-            if (entity instanceof ServerPlayer p && amount > 0) WorldWatcher.onPlayerDamaged(p, source, amount);
+            if (entity instanceof ServerPlayer p && amount > 0) {
+                // Мягкие лапы: рядом с Гарольдом небольшие падения не больно
+                if (source.is(net.minecraft.tags.DamageTypeTags.IS_FALL) && amount <= 6 && HaroldManager.softPaws(p)) return false;
+                WorldWatcher.onPlayerDamaged(p, source, amount);
+            }
             return true;
         });
+
+        // Ангел-хранитель: раз в день принимает смертельный удар на себя
+        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> {
+            if (entity instanceof ServerPlayer p && HaroldManager.tryAngelSave(p)) {
+                p.setHealth(6.0f);
+                return false;
+            }
+            return true;
+        });
+
+        // монстры охотятся на Гарольда, а криперы его боятся (как кошек)
+        ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> MobTweaks.onMobLoad(entity));
+
+        EntitySleepEvents.ALLOW_SLEEPING.register((player, pos) ->
+                player instanceof ServerPlayer sp ? WorldWatcher.allowSleep(sp, pos) : null);
 
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
             if (!alive) WorldWatcher.onPlayerRespawn(newPlayer);

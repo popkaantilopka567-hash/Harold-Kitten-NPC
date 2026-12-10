@@ -15,6 +15,11 @@ public class HaroldRenderer extends HumanoidMobRenderer<HaroldEntity, HaroldMode
 
     public HaroldRenderer(EntityRendererProvider.Context ctx) {
         super(ctx, new HaroldModel(ctx.bakeLayer(ModelLayers.PLAYER_SLIM)), 0.4f);
+        // броня, которую ты ему дал
+        this.addLayer(new net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer<>(this,
+                new net.minecraft.client.model.HumanoidArmorModel<>(ctx.bakeLayer(ModelLayers.PLAYER_SLIM_INNER_ARMOR)),
+                new net.minecraft.client.model.HumanoidArmorModel<>(ctx.bakeLayer(ModelLayers.PLAYER_SLIM_OUTER_ARMOR)),
+                ctx.getModelManager()));
     }
 
     @Override
@@ -30,7 +35,7 @@ public class HaroldRenderer extends HumanoidMobRenderer<HaroldEntity, HaroldMode
             poseStack.translate(0.0, -0.62 * entity.getScale(), 0.0);
             super.render(entity, yaw, partialTicks, poseStack, buffers, light);
             poseStack.popPose();
-        } else if (entity.isNapping() || entity.isKnocked()) {
+        } else if ((entity.isNapping() || entity.isKnocked()) && entity.getSleepingPos().isEmpty()) {
             // лёжа модель поворачивается вокруг ног — приподнимаем, чтобы не тонул в полу
             poseStack.pushPose();
             poseStack.translate(0.0, 0.3 * entity.getScale(), 0.0);

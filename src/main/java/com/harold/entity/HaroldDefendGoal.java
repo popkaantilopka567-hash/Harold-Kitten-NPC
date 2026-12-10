@@ -26,7 +26,7 @@ public class HaroldDefendGoal extends Goal {
     public boolean canUse() {
         if (--cd > 0) return false;
         cd = 10;
-        if (h.getHealth() < h.getMaxHealth() * 0.45f || h.brain.isSulking() || h.brain.eatTicks > 0) return false;
+        if (!h.brain.canFight() || h.brain.isSulking() || h.brain.eatTicks > 0) return false;
         ServerPlayer owner = h.getOwnerPlayer();
         candidate = null;
         if (owner != null && owner.level() == h.level()) {
@@ -34,6 +34,16 @@ public class HaroldDefendGoal extends Goal {
             if (valid(a) && owner.tickCount - owner.getLastHurtByMobTimestamp() < 100) candidate = a;
             LivingEntity b = owner.getLastHurtMob();
             if (candidate == null && valid(b) && owner.tickCount - owner.getLastHurtMobTimestamp() < 100) candidate = b;
+        }
+        if (candidate == null) {
+            // монстр охотится на самого Гарольда — вооружённый кот принимает бой
+            for (net.minecraft.world.entity.Mob m : h.level().getEntitiesOfClass(net.minecraft.world.entity.Mob.class,
+                    h.getBoundingBox().inflate(10, 4, 10), mob -> mob.getTarget() == h)) {
+                if (valid(m)) {
+                    candidate = m;
+                    break;
+                }
+            }
         }
         LivingEntity self = h.getLastHurtByMob();
         if (candidate == null && valid(self) && h.tickCount - h.getLastHurtByMobTimestamp() < 100) candidate = self;
@@ -53,14 +63,14 @@ public class HaroldDefendGoal extends Goal {
         long now = h.level().getGameTime();
         if (now - lastShout > 600) {
             lastShout = now;
-            Talk.sayAngry(h, "fight.start", Talk.P.EVENT, "mob", com.harold.brain.WorldWatcher.mobName(candidate));
+            Talk.sayAngry(h, h.brain.isArmed() ? "fight.armed" : "fight.start", Talk.P.EVENT, "mob", com.harold.brain.WorldWatcher.mobName(candidate));
         }
     }
 
     @Override
     public boolean canContinueToUse() {
         LivingEntity t = h.getTarget();
-        return t != null && t.isAlive() && t.distanceTo(h) < 20 && h.getHealth() > h.getMaxHealth() * 0.3f;
+        return t != null && t.isAlive() && t.distanceTo(h) < 20 && h.brain.canFight();
     }
 
     @Override

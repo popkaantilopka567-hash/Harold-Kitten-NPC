@@ -16,6 +16,7 @@ import org.lwjgl.glfw.GLFW;
 
 public class HaroldClient implements ClientModInitializer {
     private static KeyMapping callKey;
+    private static KeyMapping skillsKey;
 
     @Override
     public void onInitializeClient() {
@@ -24,13 +25,23 @@ public class HaroldClient implements ClientModInitializer {
         ClientPlayNetworking.registerGlobalReceiver(SubtitlePayload.TYPE,
                 (payload, context) -> context.client().execute(() -> SubtitleHud.push(payload)));
 
+        ClientPlayNetworking.registerGlobalReceiver(com.harold.net.SkillSyncPayload.TYPE,
+                (payload, context) -> context.client().execute(() -> SkillScreen.onSync(payload)));
+
         HudRenderCallback.EVENT.register((graphics, delta) -> SubtitleHud.render(graphics));
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(SubtitleHud::clear));
 
         callKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "key.harold.call", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, "key.categories.harold"));
+        skillsKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+                "key.harold.skills", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, "key.categories.harold"));
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            while (skillsKey.consumeClick()) {
+                if (client.player != null && ClientPlayNetworking.canSend(com.harold.net.SkillActionPayload.TYPE)) {
+                    ClientPlayNetworking.send(new com.harold.net.SkillActionPayload("open"));
+                }
+            }
             while (callKey.consumeClick()) {
                 if (client.player != null && ClientPlayNetworking.canSend(CallPayload.TYPE)) {
                     ClientPlayNetworking.send(CallPayload.INSTANCE);
