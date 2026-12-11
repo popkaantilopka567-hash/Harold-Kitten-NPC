@@ -11,6 +11,11 @@ base {
 }
 
 repositories {
+    maven {
+        name = 'GeckoLib'
+        url = 'https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/'
+        content { includeGroupByRegex("software\\.bernie.*") }
+    }
 }
 
 loom {
@@ -22,6 +27,9 @@ dependencies {
     mappings loom.officialMojangMappings()
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+    // GeckoLib — анимации Гарольда. Вшит в jar мода (jar-in-jar), отдельно ставить не нужно
+    modImplementation "software.bernie.geckolib:geckolib-fabric-1.21.1:${project.geckolib_version}"
+    include "software.bernie.geckolib:geckolib-fabric-1.21.1:${project.geckolib_version}"
 }
 
 processResources {

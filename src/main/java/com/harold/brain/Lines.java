@@ -55,8 +55,30 @@ public final class Lines {
         return l != null && !l.isEmpty();
     }
 
-    /** Достаёт следующую реплику из мешка группы. null — если группы нет. */
+    /** Последние сказанные фразы — чтобы одна и та же не звучала снова, даже из другой группы. */
+    private static final Deque<String> RECENT = new ArrayDeque<>();
+    private static final int RECENT_SIZE = 80;
+
+    /** Реплика, которая давно не звучала (смотрит несколько вариантов из мешка). */
     public static String pick(String group) {
+        List<String> list = GROUPS.get(group);
+        if (list == null || list.isEmpty()) return null;
+        String chosen = null;
+        int tries = Math.min(list.size(), 6);
+        for (int i = 0; i < tries; i++) {
+            String c = pickFromBag(group);
+            if (chosen == null) chosen = c;
+            if (!RECENT.contains(c)) {
+                chosen = c;
+                break;
+            }
+        }
+        RECENT.addLast(chosen);
+        while (RECENT.size() > RECENT_SIZE) RECENT.pollFirst();
+        return chosen;
+    }
+
+    private static String pickFromBag(String group) {
         List<String> list = GROUPS.get(group);
         if (list == null || list.isEmpty()) return null;
         Deque<Integer> bag = BAGS.computeIfAbsent(group, k -> new ArrayDeque<>());

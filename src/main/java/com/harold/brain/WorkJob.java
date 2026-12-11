@@ -165,8 +165,8 @@ public class WorkJob {
         BlockState state = level.getBlockState(target);
         if (breakNeeded == 0) breakNeeded = breakTime(level, target, state);
         breakTicks++;
-        if (breakTicks % 5 == 1) {
-            h.swing(InteractionHand.MAIN_HAND);
+        if (breakTicks % 7 == 1) {
+            h.setAnim(HaroldEntity.ANIM_WORK, 12);
             level.playSound(null, target, state.getSoundType().getHitSound(), net.minecraft.sounds.SoundSource.BLOCKS, 0.5f, 0.8f);
         }
         level.destroyBlockProgress(h.getId(), target, (int) (breakTicks * 10f / breakNeeded));

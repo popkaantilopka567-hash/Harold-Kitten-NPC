@@ -119,6 +119,7 @@ public class HaroldBrain {
         if (mood == Mood.SULKING && m != Mood.SULKING && now() < sulkUntil && m != Mood.HAPPY) return;
         mood = m;
         moodUntil = now() + ticks;
+        h.syncMood(m.ordinal());
     }
 
     public void request(Act act, int duration) {
@@ -157,6 +158,7 @@ public class HaroldBrain {
 
         if (++secondCounter < 20) return;
         secondCounter = 0;
+        h.syncMood(isSulking() ? Mood.SULKING.ordinal() : mood.ordinal());
         long now = now();
 
         // настроение возвращается к базовому
@@ -414,7 +416,7 @@ public class HaroldBrain {
         h.getNavigation().stop();
         h.standUp();
         h.setItemSlot(EquipmentSlot.MAINHAND, stack.copy());
-        h.setAnim(HaroldEntity.ANIM_HAPPY, ticks);
+        h.setAnim(HaroldEntity.ANIM_EAT, ticks);
     }
 
     private void pet(ServerPlayer p, long now, boolean isOwner) {

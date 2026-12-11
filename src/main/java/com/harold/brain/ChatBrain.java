@@ -21,6 +21,15 @@ public final class ChatBrain {
 
     // порядок важен: первые совпадения выигрывают
     private static final List<Topic> TOPICS = List.of(
+            new Topic("ask.time", new String[]{"который час", "сколько времени", "сколько время", "какое время", "время суток"}),
+            new Topic("ask.day", new String[]{"какой день", "сколько дней", "какой сегодня", "день какой"}),
+            new Topic("ask.where", new String[]{"где мы", "что за место", "какой биом", "куда мы пришли"}),
+            new Topic("ask.what", new String[]{"что это", "это что", "что там", "кто это", "это кто"}),
+            new Topic("ask.mobs", new String[]{"монстр", "враги", "опасно", "кто-то есть", "кто рядом"}),
+            new Topic("ask.health", new String[]{"как я выгляжу", "моё здоровье", "мое здоровье", "я живой", "сколько у меня"}),
+            new Topic("ask.deaths", new String[]{"сколько я умирал", "сколько раз я умер", "сколько смертей"}),
+            new Topic("ask.fish", new String[]{"сколько рыбы", "сколько ты съел"}),
+            new Topic("ask.mood", new String[]{"о чём думаешь", "о чем думаешь", "что думаешь о", "расскажи что-нибудь", "расскажи что нибудь"}),
             new Topic("cmd.undress", new String[]{"сними броню", "разденься", "сними меч", "отдай броню", "сними всё", "сними все"}),
             new Topic("cmd.give", new String[]{"отдай", "верни", "что в сумке", "выложи", "давай вещи"}),
             new Topic("chat.skills", new String[]{"навык", "уровень", "сколько опыта", "прокачк"}),
@@ -122,6 +131,56 @@ public final class ChatBrain {
             }
             case "cmd.give" -> HaroldManager.schedule(delay, () -> b.giveBack(p));
             case "cmd.undress" -> HaroldManager.schedule(delay, () -> b.dropGear(p));
+            case "ask.time" -> {
+                long dt = h.level().getDayTime() % 24000L;
+                int hours = (int) ((dt / 1000 + 6) % 24);
+                int mins = (int) ((dt % 1000) * 60 / 1000);
+                String hhmm = String.format("%02d:%02d", hours, mins);
+                String part = dt < 1000 || dt >= 23000 ? "рассвет" : dt < 6000 ? "утро" : dt < 12000 ? "день" : dt < 13000 ? "закат" : "ночь";
+                if (h.level().dimensionType().hasFixedTime()) {
+                    reply(h, "ask.time.none", delay);
+                } else {
+                    HaroldManager.schedule(delay, () -> Talk.say(h, "ask.time", Talk.P.REPLY, "val", hhmm, "item", part));
+                }
+            }
+            case "ask.day" -> {
+                long d = h.level().getDayTime() / 24000L + 1;
+                HaroldManager.schedule(delay, () -> Talk.say(h, "ask.day", Talk.P.REPLY, "n", String.valueOf(d)));
+            }
+            case "ask.where" -> {
+                String biome = WorldWatcher.biomeNameAt(p);
+                HaroldManager.schedule(delay, () -> Talk.say(h, "ask.where", Talk.P.REPLY, "biome", biome));
+            }
+            case "ask.what" -> {
+                String what = lookingAt(p);
+                if (what == null) reply(h, "ask.what.nothing", delay);
+                else HaroldManager.schedule(delay, () -> Talk.say(h, "ask.what", Talk.P.REPLY, "item", what));
+            }
+            case "ask.mobs" -> {
+                int n = h.level().getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, p.getBoundingBox().inflate(24, 10, 24),
+                        e -> e instanceof net.minecraft.world.entity.monster.Enemy && e.isAlive()).size();
+                if (n == 0) reply(h, "ask.mobs.none", delay);
+                else HaroldManager.schedule(delay, () -> Talk.say(h, n >= 4 ? "ask.mobs.many" : "ask.mobs.some", Talk.P.REPLY, "n", String.valueOf(n)));
+            }
+            case "ask.health" -> {
+                float hp = p.getHealth() / p.getMaxHealth();
+                reply(h, hp > 0.8f ? "ask.health.good" : hp > 0.4f ? "ask.health.mid" : "ask.health.bad", delay);
+            }
+            case "ask.deaths" -> {
+                HaroldMemory.Profile pr = b.profile();
+                int n = pr == null ? 0 : pr.playerDeaths;
+                HaroldManager.schedule(delay, () -> Talk.say(h, n == 0 ? "ask.deaths.none" : "ask.deaths", Talk.P.REPLY, "n", String.valueOf(n)));
+            }
+            case "ask.fish" -> {
+                HaroldMemory.Profile pr = b.profile();
+                int n = pr == null ? 0 : pr.fishEaten;
+                HaroldManager.schedule(delay, () -> Talk.say(h, n == 0 ? "ask.fish.none" : "ask.fish", Talk.P.REPLY, "n", String.valueOf(n)));
+            }
+            case "ask.mood" -> {
+                HaroldMemory.Profile pr = b.profile();
+                int stage = pr == null ? 0 : pr.known.size() < 15 ? 0 : pr.known.size() < 40 ? 1 : pr.known.size() < 80 ? 2 : 3;
+                reply(h, RNG.nextBoolean() ? "think." + stage : "idle", delay);
+            }
             case "chat.skills" -> {
                 HaroldMemory.Profile pr = b.profile();
                 if (pr != null) {
@@ -292,6 +351,38 @@ public final class ChatBrain {
             if (res != null) Talk.say(h, res, Talk.P.REPLY, "what", k.gen, "n", String.valueOf(w));
         });
         return true;
+    }
+
+    /** На что смотрит игрок: моб или блок (название). */
+    private static String lookingAt(ServerPlayer p) {
+        net.minecraft.world.phys.Vec3 eye = p.getEyePosition();
+        net.minecraft.world.phys.Vec3 end = eye.add(p.getViewVector(1f).scale(24));
+        net.minecraft.world.entity.Entity best = null;
+        double bd = Double.MAX_VALUE;
+        for (net.minecraft.world.entity.Entity e : p.level().getEntities(p, p.getBoundingBox().inflate(24))) {
+            var hit = e.getBoundingBox().inflate(0.3).clip(eye, end);
+            if (hit.isPresent()) {
+                double d = eye.distanceToSqr(hit.get());
+                if (d < bd) {
+                    bd = d;
+                    best = e;
+                }
+            }
+        }
+        var bh = p.level().clip(new net.minecraft.world.level.ClipContext(eye, end, net.minecraft.world.level.ClipContext.Block.OUTLINE,
+                net.minecraft.world.level.ClipContext.Fluid.NONE, p));
+        boolean blockFirst = bh.getType() != net.minecraft.world.phys.HitResult.Type.MISS && eye.distanceToSqr(bh.getLocation()) < bd;
+        if (best != null && !blockFirst) {
+            if (best instanceof HaroldEntity) return "я. самый красивый кот";
+            if (best instanceof ServerPlayer other) return "игрок " + other.getGameProfile().getName();
+            if (best instanceof net.minecraft.world.entity.item.ItemEntity ie) return ie.getItem().getHoverName().getString().toLowerCase();
+            return WorldWatcher.mobName(best);
+        }
+        if (blockFirst) {
+            var state = p.level().getBlockState(bh.getBlockPos());
+            return state.getBlock().getName().getString().toLowerCase();
+        }
+        return null;
     }
 
     static boolean stemMatchPublic(String msg, String stem) {

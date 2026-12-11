@@ -1,0 +1,1501 @@
+{
+ "format_version": "1.8.0",
+ "animations": {
+  "animation.harold.idle": {
+   "animation_length": 4,
+   "bones": {
+    "body": {
+     "rotation": [
+      "math.sin(query.anim_time*90)*1.2",
+      0,
+      0
+     ]
+    },
+    "head": {
+     "rotation": [
+      "math.sin(query.anim_time*90+40)*2",
+      0,
+      0
+     ]
+    },
+    "right_arm": {
+     "rotation": [
+      0,
+      0,
+      "math.sin(query.anim_time*90)*2+2"
+     ]
+    },
+    "left_arm": {
+     "rotation": [
+      0,
+      0,
+      "0-math.sin(query.anim_time*90)*2-2"
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.walk": {
+   "animation_length": 1,
+   "bones": {
+    "right_leg": {
+     "rotation": [
+      "math.sin(query.anim_time*360)*32",
+      0,
+      0
+     ]
+    },
+    "left_leg": {
+     "rotation": [
+      "0-math.sin(query.anim_time*360)*32",
+      0,
+      0
+     ]
+    },
+    "right_arm": {
+     "rotation": [
+      "0-math.sin(query.anim_time*360)*26",
+      0,
+      2
+     ]
+    },
+    "left_arm": {
+     "rotation": [
+      "math.sin(query.anim_time*360)*26",
+      0,
+      -2
+     ]
+    },
+    "body": {
+     "rotation": [
+      2,
+      "math.sin(query.anim_time*360)*3",
+      0
+     ],
+     "position": [
+      0,
+      "math.abs(math.sin(query.anim_time*360))*0.5",
+      0
+     ]
+    },
+    "head": {
+     "rotation": [
+      "math.sin(query.anim_time*720)*1.5",
+      "0-math.sin(query.anim_time*360)*2",
+      0
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.run": {
+   "animation_length": 0.6,
+   "bones": {
+    "right_leg": {
+     "rotation": [
+      "math.sin(query.anim_time*600)*55",
+      0,
+      0
+     ]
+    },
+    "left_leg": {
+     "rotation": [
+      "0-math.sin(query.anim_time*600)*55",
+      0,
+      0
+     ]
+    },
+    "right_arm": {
+     "rotation": [
+      "0-math.sin(query.anim_time*600)*50-10",
+      0,
+      6
+     ]
+    },
+    "left_arm": {
+     "rotation": [
+      "math.sin(query.anim_time*600)*50-10",
+      0,
+      -6
+     ]
+    },
+    "body": {
+     "rotation": [
+      10,
+      "math.sin(query.anim_time*600)*4",
+      0
+     ],
+     "position": [
+      0,
+      "math.abs(math.sin(query.anim_time*600))*1.2",
+      0
+     ]
+    },
+    "head": {
+     "rotation": [
+      -10,
+      0,
+      0
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.crouch": {
+   "animation_length": 2,
+   "bones": {
+    "root": {
+     "position": [
+      0,
+      -2,
+      0
+     ]
+    },
+    "body": {
+     "rotation": [
+      26,
+      0,
+      0
+     ]
+    },
+    "head": {
+     "rotation": [
+      -18,
+      0,
+      0
+     ]
+    },
+    "right_leg": {
+     "position": [
+      0,
+      0,
+      3.5
+     ]
+    },
+    "left_leg": {
+     "position": [
+      0,
+      0,
+      3.5
+     ]
+    },
+    "right_arm": {
+     "rotation": [
+      -12,
+      0,
+      4
+     ]
+    },
+    "left_arm": {
+     "rotation": [
+      -12,
+      0,
+      -4
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.stalk": {
+   "animation_length": 1.6,
+   "bones": {
+    "root": {
+     "position": [
+      0,
+      -3.5,
+      0
+     ]
+    },
+    "body": {
+     "rotation": [
+      38,
+      0,
+      0
+     ]
+    },
+    "head": {
+     "rotation": [
+      "math.sin(query.anim_time*225)*3-30",
+      "math.sin(query.anim_time*225)*6",
+      0
+     ]
+    },
+    "right_leg": {
+     "position": [
+      0,
+      0,
+      4
+     ],
+     "rotation": [
+      "math.sin(query.anim_time*225)*10-10",
+      0,
+      0
+     ]
+    },
+    "left_leg": {
+     "position": [
+      0,
+      0,
+      4
+     ],
+     "rotation": [
+      "0-math.sin(query.anim_time*225)*10-10",
+      0,
+      0
+     ]
+    },
+    "right_arm": {
+     "rotation": [
+      "math.sin(query.anim_time*225)*10-45",
+      0,
+      6
+     ]
+    },
+    "left_arm": {
+     "rotation": [
+      "0-math.sin(query.anim_time*225)*10-45",
+      0,
+      -6
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.sit": {
+   "animation_length": 4,
+   "bones": {
+    "root": {
+     "position": [
+      0,
+      -10,
+      0
+     ]
+    },
+    "right_leg": {
+     "rotation": [
+      -86,
+      9,
+      0
+     ]
+    },
+    "left_leg": {
+     "rotation": [
+      -86,
+      -9,
+      0
+     ]
+    },
+    "right_arm": {
+     "rotation": [
+      -38,
+      0,
+      5
+     ]
+    },
+    "left_arm": {
+     "rotation": [
+      -38,
+      0,
+      -5
+     ]
+    },
+    "body": {
+     "rotation": [
+      "math.sin(query.anim_time*90)*1.2-3",
+      0,
+      0
+     ]
+    },
+    "head": {
+     "rotation": [
+      "math.sin(query.anim_time*90)*2+4",
+      0,
+      0
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.nap": {
+   "animation_length": 3,
+   "bones": {
+    "root": {
+     "position": [
+      0,
+      4,
+      0
+     ],
+     "rotation": [
+      0,
+      0,
+      90
+     ]
+    },
+    "body": {
+     "scale": [
+      1,
+      "math.sin(query.anim_time*120)*0.025+1",
+      1
+     ]
+    },
+    "right_leg": {
+     "rotation": [
+      -55,
+      0,
+      0
+     ]
+    },
+    "left_leg": {
+     "rotation": [
+      -65,
+      0,
+      0
+     ]
+    },
+    "right_arm": {
+     "rotation": [
+      -80,
+      0,
+      0
+     ]
+    },
+    "left_arm": {
+     "rotation": [
+      -70,
+      0,
+      0
+     ]
+    },
+    "head": {
+     "rotation": [
+      12,
+      0,
+      -12
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.sleep_bed": {
+   "animation_length": 3,
+   "bones": {
+    "body": {
+     "scale": [
+      1,
+      "math.sin(query.anim_time*120)*0.025+1",
+      1
+     ]
+    },
+    "right_arm": {
+     "rotation": [
+      -15,
+      0,
+      0
+     ]
+    },
+    "left_arm": {
+     "rotation": [
+      -15,
+      0,
+      0
+     ]
+    },
+    "head": {
+     "rotation": [
+      0,
+      0,
+      -8
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.knocked": {
+   "animation_length": 2,
+   "bones": {
+    "root": {
+     "position": [
+      0,
+      2.3,
+      0
+     ],
+     "rotation": [
+      90,
+      0,
+      0
+     ]
+    },
+    "right_arm": {
+     "rotation": [
+      -15,
+      0,
+      60
+     ]
+    },
+    "left_arm": {
+     "rotation": [
+      -15,
+      0,
+      -60
+     ]
+    },
+    "right_leg": {
+     "rotation": [
+      0,
+      0,
+      22
+     ]
+    },
+    "left_leg": {
+     "rotation": [
+      0,
+      0,
+      -22
+     ]
+    },
+    "head": {
+     "rotation": [
+      0,
+      35,
+      12
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.swim": {
+   "animation_length": 1,
+   "bones": {
+    "body": {
+     "rotation": [
+      -12,
+      0,
+      0
+     ]
+    },
+    "head": {
+     "rotation": [
+      -20,
+      0,
+      0
+     ]
+    },
+    "right_leg": {
+     "rotation": [
+      "math.sin(query.anim_time*540)*28+10",
+      0,
+      0
+     ]
+    },
+    "left_leg": {
+     "rotation": [
+      "0-math.sin(query.anim_time*540)*28+10",
+      0,
+      0
+     ]
+    },
+    "right_arm": {
+     "rotation": [
+      "0-math.sin(query.anim_time*540)*40-60",
+      0,
+      10
+     ]
+    },
+    "left_arm": {
+     "rotation": [
+      "math.sin(query.anim_time*540)*40-60",
+      0,
+      -10
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.beg": {
+   "animation_length": 1.2,
+   "bones": {
+    "body": {
+     "rotation": [
+      -6,
+      0,
+      0
+     ]
+    },
+    "right_arm": {
+     "rotation": [
+      "math.sin(query.anim_time*300)*14-105",
+      0,
+      12
+     ]
+    },
+    "left_arm": {
+     "rotation": [
+      "0-math.sin(query.anim_time*300)*14-105",
+      0,
+      -12
+     ]
+    },
+    "head": {
+     "rotation": [
+      -12,
+      0,
+      "math.sin(query.anim_time*150)*9"
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.groom": {
+   "animation_length": 1.0,
+   "bones": {
+    "right_arm": {
+     "rotation": [
+      "math.sin(query.anim_time*720)*10-125",
+      -30,
+      10
+     ]
+    },
+    "head": {
+     "rotation": [
+      "20+math.max(0,math.sin(query.anim_time*720))*12",
+      -15,
+      8
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.stretch": {
+   "animation_length": 1.5,
+   "bones": {
+    "right_arm": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.4": [
+       -165,
+       0,
+       12
+      ],
+      "1.1": [
+       -165,
+       0,
+       12
+      ],
+      "1.5": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    "left_arm": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.4": [
+       -165,
+       0,
+       -12
+      ],
+      "1.1": [
+       -165,
+       0,
+       -12
+      ],
+      "1.5": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    "body": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.4": [
+       -8,
+       0,
+       0
+      ],
+      "1.1": [
+       -8,
+       0,
+       0
+      ],
+      "1.5": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    "head": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.4": [
+       -25,
+       0,
+       0
+      ],
+      "1.1": [
+       -25,
+       0,
+       0
+      ],
+      "1.5": [
+       0,
+       0,
+       0
+      ]
+     }
+    }
+   }
+  },
+  "animation.harold.wave": {
+   "animation_length": 1.4,
+   "bones": {
+    "right_arm": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.2": [
+       -160,
+       0,
+       -20
+      ],
+      "0.4": [
+       -160,
+       0,
+       12
+      ],
+      "0.6": [
+       -160,
+       0,
+       -20
+      ],
+      "0.8": [
+       -160,
+       0,
+       12
+      ],
+      "1.0": [
+       -160,
+       0,
+       -20
+      ],
+      "1.4": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    "head": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.3": [
+       0,
+       0,
+       8
+      ],
+      "1.0": [
+       0,
+       0,
+       8
+      ],
+      "1.4": [
+       0,
+       0,
+       0
+      ]
+     }
+    }
+   }
+  },
+  "animation.harold.hiss": {
+   "animation_length": 0.5,
+   "bones": {
+    "right_arm": {
+     "rotation": [
+      -82,
+      0,
+      24
+     ]
+    },
+    "left_arm": {
+     "rotation": [
+      -82,
+      0,
+      -24
+     ]
+    },
+    "body": {
+     "rotation": [
+      16,
+      0,
+      0
+     ]
+    },
+    "head": {
+     "rotation": [
+      "math.sin(query.anim_time*1440)*2-8",
+      "math.sin(query.anim_time*1440)*3",
+      0
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.happy": {
+   "animation_length": 0.8,
+   "bones": {
+    "head": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.2": [
+       0,
+       0,
+       15
+      ],
+      "0.4": [
+       0,
+       0,
+       -15
+      ],
+      "0.6": [
+       0,
+       0,
+       10
+      ],
+      "0.8": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    "body": {
+     "position": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.2": [
+       0,
+       2,
+       0
+      ],
+      "0.4": [
+       0,
+       0,
+       0
+      ],
+      "0.6": [
+       0,
+       1,
+       0
+      ],
+      "0.8": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    "right_arm": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.2": [
+       0,
+       0,
+       25
+      ],
+      "0.4": [
+       0,
+       0,
+       5
+      ],
+      "0.6": [
+       0,
+       0,
+       20
+      ],
+      "0.8": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    "left_arm": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.2": [
+       0,
+       0,
+       -25
+      ],
+      "0.4": [
+       0,
+       0,
+       -5
+      ],
+      "0.6": [
+       0,
+       0,
+       -20
+      ],
+      "0.8": [
+       0,
+       0,
+       0
+      ]
+     }
+    }
+   }
+  },
+  "animation.harold.flinch": {
+   "animation_length": 0.5,
+   "bones": {
+    "right_arm": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.1": [
+       -120,
+       0,
+       30
+      ],
+      "0.5": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    "left_arm": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.1": [
+       -120,
+       0,
+       -30
+      ],
+      "0.5": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    "head": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.1": [
+       18,
+       0,
+       0
+      ],
+      "0.5": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    "body": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.1": [
+       -10,
+       0,
+       0
+      ],
+      "0.5": [
+       0,
+       0,
+       0
+      ]
+     }
+    }
+   }
+  },
+  "animation.harold.sniff": {
+   "animation_length": 0.6,
+   "bones": {
+    "head": {
+     "rotation": [
+      "math.sin(query.anim_time*1200)*3+30",
+      "math.sin(query.anim_time*300)*15",
+      0
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.yawn": {
+   "animation_length": 1.2,
+   "bones": {
+    "head": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.4": [
+       -32,
+       0,
+       0
+      ],
+      "0.8": [
+       -32,
+       0,
+       4
+      ],
+      "1.2": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    "right_arm": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.4": [
+       -40,
+       0,
+       0
+      ],
+      "0.8": [
+       -40,
+       0,
+       0
+      ],
+      "1.2": [
+       0,
+       0,
+       0
+      ]
+     }
+    }
+   }
+  },
+  "animation.harold.eat": {
+   "animation_length": 0.4,
+   "bones": {
+    "head": {
+     "rotation": [
+      "math.sin(query.anim_time*900)*8+14",
+      0,
+      0
+     ]
+    },
+    "right_arm": {
+     "rotation": [
+      -62,
+      -20,
+      0
+     ]
+    },
+    "left_arm": {
+     "rotation": [
+      -62,
+      20,
+      0
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.work": {
+   "animation_length": 0.35,
+   "bones": {
+    "right_arm": {
+     "rotation": {
+      "0": [
+       -30,
+       0,
+       0
+      ],
+      "0.12": [
+       -150,
+       0,
+       0
+      ],
+      "0.35": [
+       -20,
+       0,
+       0
+      ]
+     }
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.swipe": {
+   "animation_length": 0.3,
+   "bones": {
+    "right_arm": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.1": [
+       -110,
+       -20,
+       0
+      ],
+      "0.3": [
+       0,
+       0,
+       0
+      ]
+     }
+    }
+   }
+  },
+  "animation.harold.pounce": {
+   "animation_length": 0.6,
+   "bones": {
+    "right_arm": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.1": [
+       -150,
+       0,
+       10
+      ],
+      "0.4": [
+       -150,
+       0,
+       10
+      ],
+      "0.6": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    "left_arm": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.1": [
+       -150,
+       0,
+       -10
+      ],
+      "0.4": [
+       -150,
+       0,
+       -10
+      ],
+      "0.6": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    "right_leg": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.1": [
+       30,
+       0,
+       0
+      ],
+      "0.4": [
+       30,
+       0,
+       0
+      ],
+      "0.6": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    "left_leg": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "0.1": [
+       30,
+       0,
+       0
+      ],
+      "0.4": [
+       30,
+       0,
+       0
+      ],
+      "0.6": [
+       0,
+       0,
+       0
+      ]
+     }
+    }
+   }
+  },
+  "animation.harold.tail_idle": {
+   "animation_length": 3,
+   "bones": {
+    "tail": {
+     "rotation": [
+      "math.sin(query.anim_time*120)*6-30",
+      "math.sin(query.anim_time*120)*18",
+      0
+     ]
+    },
+    "tail_tip": {
+     "rotation": [
+      "math.sin(query.anim_time*120+60)*8-20",
+      "math.sin(query.anim_time*120+90)*15",
+      0
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.tail_wag": {
+   "animation_length": 0.5,
+   "bones": {
+    "tail": {
+     "rotation": [
+      -42,
+      "math.sin(query.anim_time*720)*35",
+      0
+     ]
+    },
+    "tail_tip": {
+     "rotation": [
+      -15,
+      "math.sin(query.anim_time*720+60)*25",
+      0
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.tail_puff": {
+   "animation_length": 0.3,
+   "bones": {
+    "tail": {
+     "rotation": [
+      -78,
+      "math.sin(query.anim_time*1200)*4",
+      0
+     ],
+     "scale": [
+      1.6,
+      1.6,
+      1
+     ]
+    },
+    "tail_tip": {
+     "rotation": [
+      -8,
+      0,
+      0
+     ],
+     "scale": [
+      1.4,
+      1.4,
+      1
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.tail_low": {
+   "animation_length": 4,
+   "bones": {
+    "tail": {
+     "rotation": [
+      22,
+      "math.sin(query.anim_time*90)*8",
+      0
+     ]
+    },
+    "tail_tip": {
+     "rotation": [
+      12,
+      "math.sin(query.anim_time*90+60)*10",
+      0
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.tail_sit": {
+   "animation_length": 4,
+   "bones": {
+    "tail": {
+     "rotation": [
+      62,
+      "math.sin(query.anim_time*90)*12+30",
+      0
+     ]
+    },
+    "tail_tip": {
+     "rotation": [
+      0,
+      "math.sin(query.anim_time*90+60)*10+45",
+      0
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.tail_run": {
+   "animation_length": 0.4,
+   "bones": {
+    "tail": {
+     "rotation": [
+      "math.sin(query.anim_time*900)*5-12",
+      0,
+      0
+     ]
+    },
+    "tail_tip": {
+     "rotation": [
+      "math.sin(query.anim_time*900+60)*6",
+      0,
+      0
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.tail_curl": {
+   "animation_length": 3,
+   "bones": {
+    "tail": {
+     "rotation": [
+      60,
+      60,
+      0
+     ]
+    },
+    "tail_tip": {
+     "rotation": [
+      0,
+      60,
+      0
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.tail_limp": {
+   "animation_length": 2,
+   "bones": {
+    "tail": {
+     "rotation": [
+      45,
+      10,
+      0
+     ]
+    },
+    "tail_tip": {
+     "rotation": [
+      10,
+      0,
+      0
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.ears_idle": {
+   "animation_length": 6,
+   "bones": {
+    "ear_left": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "4.6": [
+       0,
+       0,
+       0
+      ],
+      "4.7": [
+       0,
+       0,
+       -20
+      ],
+      "4.8": [
+       0,
+       0,
+       0
+      ],
+      "4.9": [
+       0,
+       0,
+       -12
+      ],
+      "5.0": [
+       0,
+       0,
+       0
+      ],
+      "6": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    "ear_right": {
+     "rotation": {
+      "0": [
+       0,
+       0,
+       0
+      ],
+      "1.9": [
+       0,
+       0,
+       0
+      ],
+      "2.0": [
+       0,
+       0,
+       20
+      ],
+      "2.1": [
+       0,
+       0,
+       0
+      ],
+      "6": [
+       0,
+       0,
+       0
+      ]
+     }
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.ears_flat": {
+   "animation_length": 1,
+   "bones": {
+    "ear_left": {
+     "rotation": [
+      30,
+      0,
+      -45
+     ]
+    },
+    "ear_right": {
+     "rotation": [
+      30,
+      0,
+      45
+     ]
+    }
+   },
+   "loop": true
+  },
+  "animation.harold.ears_perk": {
+   "animation_length": 1,
+   "bones": {
+    "ear_left": {
+     "rotation": [
+      -10,
+      0,
+      "math.sin(query.anim_time*360)*3+8"
+     ]
+    },
+    "ear_right": {
+     "rotation": [
+      -10,
+      0,
+      "0-math.sin(query.anim_time*360)*3-8"
+     ]
+    }
+   },
+   "loop": true
+  }
+ }
+}

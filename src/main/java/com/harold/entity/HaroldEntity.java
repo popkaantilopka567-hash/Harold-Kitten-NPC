@@ -23,6 +23,12 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 
+import software.bernie.geckolib.animatable.GeoEntity;
+import software.bernie.geckolib.animatable.instance.AnimatableInstanceCache;
+import software.bernie.geckolib.animation.AnimatableManager;
+import software.bernie.geckolib.animation.AnimationController;
+import software.bernie.geckolib.util.GeckoLibUtil;
+
 import java.util.UUID;
 
 /**
@@ -30,17 +36,22 @@ import java.util.UUID;
  * Не умирает: при смертельном уроне падает в отключку — лежит, его нельзя толкать,
  * очнётся после трёх ударов игрока.
  */
-public class HaroldEntity extends PathfinderMob {
+public class HaroldEntity extends PathfinderMob implements GeoEntity {
     private static final EntityDataAccessor<Boolean> SITTING =
             SynchedEntityData.defineId(HaroldEntity.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Boolean> KNOCKED =
             SynchedEntityData.defineId(HaroldEntity.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Integer> ANIM =
             SynchedEntityData.defineId(HaroldEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> MOOD =
+            SynchedEntityData.defineId(HaroldEntity.class, EntityDataSerializers.INT);
 
     /** Анимации рук/головы (рисует HaroldModel). */
     public static final int ANIM_NONE = 0, ANIM_GROOM = 1, ANIM_STRETCH = 2, ANIM_BEG = 3, ANIM_WAVE = 4,
-            ANIM_HISS = 5, ANIM_STALK = 6, ANIM_HAPPY = 7, ANIM_FLINCH = 8, ANIM_SNIFF = 9, ANIM_YAWN = 10;
+            ANIM_HISS = 5, ANIM_STALK = 6, ANIM_HAPPY = 7, ANIM_FLINCH = 8, ANIM_SNIFF = 9, ANIM_YAWN = 10,
+            ANIM_EAT = 11, ANIM_WORK = 12, ANIM_POUNCE = 13;
+
+    private final AnimatableInstanceCache geoCache = GeckoLibUtil.createInstanceCache(this);
 
     @Nullable private UUID ownerId;
     public final HaroldBrain brain = new HaroldBrain(this);
@@ -72,6 +83,7 @@ public class HaroldEntity extends PathfinderMob {
         builder.define(SITTING, false);
         builder.define(KNOCKED, false);
         builder.define(ANIM, ANIM_NONE);
+        builder.define(MOOD, 0);
     }
 
     @Override
@@ -132,6 +144,31 @@ public class HaroldEntity extends PathfinderMob {
     public void setAnim(int anim, int ticks) {
         if (getAnim() != anim) this.entityData.set(ANIM, anim);
         this.animTicks = ticks;
+    }
+
+    public int getMoodId() {
+        return this.entityData.get(MOOD);
+    }
+
+    public void syncMood(int mood) {
+        if (getMoodId() != mood) this.entityData.set(MOOD, mood);
+    }
+
+    // =====================================================================
+    //   GeckoLib: четыре контроллера — тело, действия, хвост, ушки
+    // =====================================================================
+    @Override
+    public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
+        controllers.add(new AnimationController<>(this, "base", 4, HaroldAnimations::base)
+                .setAnimationSpeedHandler(HaroldAnimations::baseSpeed));
+        controllers.add(new AnimationController<>(this, "action", 3, HaroldAnimations::action));
+        controllers.add(new AnimationController<>(this, "tail", 6, HaroldAnimations::tail));
+        controllers.add(new AnimationController<>(this, "ears", 4, HaroldAnimations::ears));
+    }
+
+    @Override
+    public AnimatableInstanceCache getAnimatableInstanceCache() {
+        return geoCache;
     }
 
     public void setCrouch(boolean crouch) {

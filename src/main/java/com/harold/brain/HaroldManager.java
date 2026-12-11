@@ -72,6 +72,7 @@ public final class HaroldManager {
     }
 
     public static int ownerAfkTicks(ServerPlayer p) {
+        if (p == null) return 0;
         return WorldWatcher.afkTicks(p);
     }
 

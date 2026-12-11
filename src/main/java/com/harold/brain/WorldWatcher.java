@@ -40,6 +40,12 @@ public final class WorldWatcher {
 
     private static final class State {
         final Map<String, Long> cd = new HashMap<>();
+        final Set<String> effects = new HashSet<>();
+        final Set<UUID> seenBolts = new HashSet<>();
+        final Deque<Long> kills = new ArrayDeque<>();
+        String lastStructure;
+        int lastTotems = -1, lastSpecialTime = -1;
+        boolean raidSeen, raidWonSeen;
         Vec3 lastPos;
         float lastYaw, lastPitch;
         int afkTicks;
@@ -163,6 +169,7 @@ public final class WorldWatcher {
         watchTimeAndWeather(p, h, pr, s, now, level);
         watchHeld(p, h, pr, s, now);
         watchOwnerActions(p, h, pr, s, now);
+        watchWorldExtra(p, h, pr, s, now);
         skillEffects(p, h, pr, s, now);
         watchDrops(p, h, s, now);
         growth(h, pr, s, now);
@@ -387,7 +394,178 @@ public final class WorldWatcher {
             h.brain.request(HaroldBrain.Act.BEG, 300);
         } else if (path.equals("pufferfish") && s.ready("hold_puffer", now, 1200)) {
             Talk.say(h, "hold.puffer", Talk.P.EVENT);
+        } else if (!path.isEmpty() && Lines.has("hold." + path) && s.ready("hold_" + path, now, 6000) && RNG.nextFloat() < 0.5f) {
+            Talk.say(h, "hold." + path, Talk.P.EVENT);
         }
+    }
+
+    // ---------------------------------------------------------------- ещё больше мира
+    private static void watchWorldExtra(ServerPlayer p, HaroldEntity h, HaroldMemory.Profile pr, State s, long now) {
+        ServerLevel level = p.serverLevel();
+
+        // эффекты на игроке
+        Set<String> cur = new HashSet<>();
+        for (net.minecraft.world.effect.MobEffectInstance inst : p.getActiveEffects()) {
+            String path = inst.getEffect().unwrapKey().map(k -> k.location().getPath()).orElse("");
+            cur.add(path);
+            if (!s.effects.contains(path) && Lines.has("effect." + path) && s.ready("eff_" + path, now, 2400)) {
+                Talk.say(h, "effect." + path, Talk.P.EVENT);
+            }
+        }
+        s.effects.clear();
+        s.effects.addAll(cur);
+
+        // тотем бессмертия сработал
+        int totems = 0;
+        if (p.getMainHandItem().is(net.minecraft.world.item.Items.TOTEM_OF_UNDYING)) totems += p.getMainHandItem().getCount();
+        if (p.getOffhandItem().is(net.minecraft.world.item.Items.TOTEM_OF_UNDYING)) totems += p.getOffhandItem().getCount();
+        if (s.lastTotems > totems && p.hasEffect(net.minecraft.world.effect.MobEffects.ABSORPTION)) {
+            Talk.say(h, "owner.totem", Talk.P.URGENT);
+            pr.remember("totem", "", h.brain.day());
+        }
+        s.lastTotems = totems;
+
+        // замерзает
+        if (p.getTicksFrozen() > 60 && s.ready("freezing", now, 1200)) Talk.say(h, "owner.freezing", Talk.P.EVENT);
+
+        // инструмент почти сломан
+        ItemStack held = p.getMainHandItem();
+        if (held.isDamageableItem() && held.getMaxDamage() - held.getDamageValue() <= Math.max(5, held.getMaxDamage() / 20)
+                && s.ready("tool_low", now, 3000)) {
+            Talk.say(h, "owner.tool_low", Talk.P.EVENT, "item", held.getHoverName().getString().toLowerCase());
+        }
+        // инвентарь забит
+        if (p.getInventory().getFreeSlot() == -1 && s.ready("inv_full", now, 9000)) Talk.say(h, "owner.inv_full", Talk.P.EVENT);
+        // щит
+        if (p.isBlocking() && s.ready("shield", now, 2400) && RNG.nextFloat() < 0.5f) Talk.say(h, "owner.shield", Talk.P.EVENT);
+
+        // молния рядом
+        for (net.minecraft.world.entity.LightningBolt bolt : level.getEntitiesOfClass(net.minecraft.world.entity.LightningBolt.class,
+                p.getBoundingBox().inflate(48, 30, 48), e -> true)) {
+            if (s.seenBolts.add(bolt.getUUID())) {
+                if (s.seenBolts.size() > 32) s.seenBolts.clear();
+                if (s.ready("lightning", now, 200)) {
+                    Talk.sayAngry(h, "weather.lightning", Talk.P.URGENT);
+                    h.brain.threatPos = bolt.position();
+                    h.brain.request(HaroldBrain.Act.HIDE, 100);
+                }
+            }
+        }
+
+        // рейд
+        net.minecraft.world.entity.raid.Raid raid = level.getRaidAt(p.blockPosition());
+        if (raid != null && raid.isActive() && !s.raidSeen) {
+            s.raidSeen = true;
+            Talk.sayAngry(h, "raid.start", Talk.P.URGENT);
+        }
+        if (raid != null && raid.isVictory() && !s.raidWonSeen) {
+            s.raidWonSeen = true;
+            Talk.say(h, "raid.win", Talk.P.URGENT);
+            pr.remember("raid_win", "", h.brain.day());
+        }
+        if (raid == null) {
+            s.raidSeen = false;
+            s.raidWonSeen = false;
+        }
+
+        // полночь и полдень
+        if (level.dimension() == Level.OVERWORLD) {
+            int t = (int) (level.getDayTime() % 24000L);
+            int special = t >= 18000 && t < 18400 ? 1 : t >= 6000 && t < 6400 ? 2 : 0;
+            if (special != 0 && special != s.lastSpecialTime && RNG.nextFloat() < 0.35f) {
+                Talk.say(h, special == 1 ? "time.midnight" : "time.noon", Talk.P.EVENT);
+            }
+            s.lastSpecialTime = special;
+        }
+
+        // Гарольд мёрзнет на снегу
+        if (h.level().getBlockState(h.blockPosition()).is(net.minecraft.world.level.block.Blocks.SNOW)
+                || h.level().getBlockState(h.blockPosition().below()).is(net.minecraft.world.level.block.Blocks.SNOW_BLOCK)) {
+            if (s.ready("harold_snow", now, 7200)) Talk.say(h, "harold.snow", Talk.P.EVENT);
+        }
+
+        // особые мобы
+        if (s.secondCount % 3 == 1) {
+            for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(16, 6, 16), LivingEntity::isAlive)) {
+                if (e instanceof Enemy && e.isOnFire() && level.isDay() && level.canSeeSky(e.blockPosition()) && s.ready("burning", now, 3000)) {
+                    Talk.say(h, "see.burning", Talk.P.EVENT, "mob", mobName(e));
+                    break;
+                }
+                if (e instanceof net.minecraft.world.entity.monster.Zombie z && z.isBaby() && s.ready("baby_zombie", now, 4000)) {
+                    Talk.sayAngry(h, "see.baby_zombie", Talk.P.EVENT);
+                    break;
+                }
+                if (e instanceof Enemy && e.getVehicle() instanceof LivingEntity && s.ready("jockey", now, 4000)) {
+                    Talk.say(h, "see.jockey", Talk.P.EVENT, "mob", mobName(e), "item", mobName(e.getVehicle()));
+                    break;
+                }
+                if (e instanceof net.minecraft.world.entity.animal.Wolf w && w.isTame() && p.getUUID().equals(w.getOwnerUUID())
+                        && e.distanceTo(h) < 8 && s.ready("owner_dog", now, 6000)) {
+                    Talk.say(h, "see.owner_dog", Talk.P.EVENT);
+                    break;
+                }
+            }
+        }
+
+        // постройки мира
+        if (s.secondCount % 4 == 2) watchStructures(p, h, pr, s, now, level);
+    }
+
+    private static void watchStructures(ServerPlayer p, HaroldEntity h, HaroldMemory.Profile pr, State s, long now, ServerLevel level) {
+        String found = null;
+        try {
+            var sm = level.structureManager();
+            var reg = level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.STRUCTURE);
+            for (var st : sm.getAllStructuresAt(p.blockPosition()).keySet()) {
+                if (!sm.getStructureAt(p.blockPosition(), st).isValid()) continue;
+                var key = reg.getKey(st);
+                if (key == null) continue;
+                found = structureCategory(key.getPath());
+                if (found != null) break;
+            }
+        } catch (Exception ignored) {
+        }
+        if (Objects.equals(found, s.lastStructure)) return;
+        s.lastStructure = found;
+        if (found == null) return;
+        if (!pr.knows("struct:" + found)) {
+            String g = Lines.has("struct." + found + ".first") ? "struct." + found + ".first" : "struct.first";
+            if (Talk.say(h, g, Talk.P.EVENT)) {
+                pr.learn("struct:" + found);
+                pr.remember("found_" + found, "", h.brain.day());
+            } else s.lastStructure = null;
+        } else if (Lines.has("struct." + found) && s.ready("struct_" + found, now, 9000) && RNG.nextFloat() < 0.5f) {
+            Talk.say(h, "struct." + found, Talk.P.EVENT);
+        }
+    }
+
+    private static String structureCategory(String p) {
+        if (p.startsWith("village")) return "village";
+        if (p.contains("desert_pyramid")) return "desert_pyramid";
+        if (p.contains("jungle_pyramid")) return "jungle_pyramid";
+        if (p.contains("igloo")) return "igloo";
+        if (p.contains("swamp_hut")) return "swamp_hut";
+        if (p.contains("pillager_outpost")) return "outpost";
+        if (p.contains("mansion")) return "mansion";
+        if (p.contains("monument")) return "monument";
+        if (p.contains("shipwreck")) return "shipwreck";
+        if (p.contains("ruined_portal")) return "ruined_portal";
+        if (p.contains("mineshaft")) return "mineshaft";
+        if (p.contains("stronghold")) return "stronghold";
+        if (p.contains("fortress")) return "fortress";
+        if (p.contains("bastion")) return "bastion";
+        if (p.contains("end_city")) return "end_city";
+        if (p.contains("ancient_city")) return "ancient_city";
+        if (p.contains("trail_ruins")) return "trail_ruins";
+        if (p.contains("trial_chambers")) return "trial_chambers";
+        if (p.contains("ocean_ruin")) return "ocean_ruin";
+        return null;
+    }
+
+    /** Название биома, где стоит игрок (для ответа "где мы?"). */
+    public static String biomeNameAt(ServerPlayer p) {
+        String path = p.level().getBiome(p.blockPosition()).unwrapKey().map(k -> k.location().getPath()).orElse("unknown");
+        return biomeName(biomeCategory(path));
     }
 
     private static void watchTimeAndWeather(ServerPlayer p, HaroldEntity h, HaroldMemory.Profile pr, State s, long now, ServerLevel level) {
@@ -758,6 +936,13 @@ public final class WorldWatcher {
         String path = typePath(victim);
         pr.killsSeen++;
         pr.pendingXp += 1;
+        s.kills.add(now);
+        while (!s.kills.isEmpty() && now - s.kills.peekFirst() > 600) s.kills.pollFirst();
+        if (s.kills.size() >= 5 && s.ready("kill_streak", now, 2400)) {
+            s.kills.clear();
+            Talk.say(h, "kill.streak", Talk.P.EVENT);
+            return;
+        }
         if (path.equals("ender_dragon")) {
             pr.remember("dragon", "", h.brain.day());
             pr.pendingXp += 60;
@@ -803,6 +988,15 @@ public final class WorldWatcher {
         }
         while (!s.breaks.isEmpty() && now - s.breaks.peekFirst() > 600) s.breaks.pollFirst();
 
+        if (state.is(net.minecraft.tags.BlockTags.SMALL_FLOWERS) && s.ready("flower", now, 2400)) {
+            Talk.say(h, "owner.flower", Talk.P.EVENT);
+            return;
+        }
+        if (state.getBlock() instanceof net.minecraft.world.level.block.CropBlock crop && crop.isMaxAge(state)
+                && s.ready("harvest", now, 3600)) {
+            Talk.say(h, "owner.harvest", Talk.P.EVENT);
+            return;
+        }
         String ore = oreCategory(path);
         if (ore != null) {
             if (!pr.knows("ore:" + ore)) {
@@ -857,6 +1051,12 @@ public final class WorldWatcher {
             case "enchanting_table" -> firstOnly(h, pr, "block:enchanting_table", "block.enchanting_table.first");
             case "anvil", "chipped_anvil", "damaged_anvil" -> firstOnly(h, pr, "block:anvil", "block.anvil.first");
             case "brewing_stand" -> firstOnly(h, pr, "block:brewing_stand", "block.brewing_stand.first");
+            case "farmland", "dirt", "grass_block" -> {
+                if ((heldPath.endsWith("_hoe") || heldPath.endsWith("seeds") || heldPath.equals("potato") || heldPath.equals("carrot"))
+                        && s.ready("farm", now, 6000)) {
+                    Talk.say(h, "owner.farm", Talk.P.EVENT);
+                }
+            }
             case "cake" -> {
                 if (s.ready("cake", now, 2400)) Talk.say(h, "owner.cake", Talk.P.EVENT);
             }

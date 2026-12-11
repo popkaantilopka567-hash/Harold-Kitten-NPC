@@ -55,6 +55,17 @@ public final class Talk {
         vars.put("name", owner != null ? owner.getGameProfile().getName() : "человек");
         for (int i = 0; i + 1 < kv.length; i += 2) vars.put(kv[i], kv[i + 1]);
         String text = Lines.format(raw, vars);
+        // иногда — живые междометия в начале или конце, чтобы одна и та же мысль звучала по-разному
+        if ((prio == P.AMBIENT || prio == P.EVENT) && !text.isEmpty() && Character.isLowerCase(text.charAt(0))) {
+            float r = RNG.nextFloat();
+            if (r < 0.12f) {
+                String pre = Lines.pick("mod.pre");
+                if (pre != null) text = pre + " " + text;
+            } else if (r < 0.20f && !text.endsWith("?") && !text.endsWith("!")) {
+                String post = Lines.pick("mod.post");
+                if (post != null) text = text + " " + post;
+            }
+        }
 
         send(h, level, text, angry ? SOUND_ANGRY : SOUND_MEOW, prio == P.URGENT);
 
