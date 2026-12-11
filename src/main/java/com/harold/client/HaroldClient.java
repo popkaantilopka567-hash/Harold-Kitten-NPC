@@ -16,6 +16,7 @@ import org.lwjgl.glfw.GLFW;
 
 public class HaroldClient implements ClientModInitializer {
     private static KeyMapping callKey;
+    private static boolean disclaimerShown;
     private static KeyMapping skillsKey;
 
     @Override
@@ -36,6 +37,13 @@ public class HaroldClient implements ClientModInitializer {
                 "key.harold.call", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, "key.categories.harold"));
         skillsKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "key.harold.skills", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, "key.categories.harold"));
+        // дисклеймер один раз при запуске игры — перед главным меню
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (!disclaimerShown && client.screen instanceof net.minecraft.client.gui.screens.TitleScreen title) {
+                disclaimerShown = true;
+                client.setScreen(new DisclaimerScreen(title));
+            }
+        });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (skillsKey.consumeClick()) {
                 if (client.player != null && ClientPlayNetworking.canSend(com.harold.net.SkillActionPayload.TYPE)) {
