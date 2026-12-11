@@ -228,7 +228,7 @@ public class WorkJob {
         }
         got += kind == Kind.ORE || kind == Kind.STONE ? 1 : Math.max(1, drops.stream().mapToInt(ItemStack::getCount).sum());
         if (!tool.isEmpty()) {
-            tool.hurtAndBreak(1, level, h, item -> toolBroke = true);
+            tool.hurtAndBreak(1, level, null, item -> toolBroke = true);
             if (toolBroke || tool.isEmpty()) {
                 toolBroke = true;
                 tool = ItemStack.EMPTY;
