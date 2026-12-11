@@ -44,6 +44,16 @@ public final class EventHooks {
         });
 
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+            if (source.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION) && !(entity instanceof HaroldEntity)) {
+                WorldWatcher.onExplosionNear(entity);
+            }
+            if (entity instanceof HaroldEntity hh && source.is(net.minecraft.tags.DamageTypeTags.IS_FIRE)) {
+                HaroldMemory.Profile hp = hh.brain.profile();
+                if (hp != null && hp.has(Skills.FIREPROOF)) {
+                    hh.clearFire();
+                    return false;
+                }
+            }
             if (entity instanceof ServerPlayer p && amount > 0) {
                 // Мягкие лапы: рядом с Гарольдом небольшие падения не больно
                 if (source.is(net.minecraft.tags.DamageTypeTags.IS_FALL) && amount <= 6 && HaroldManager.softPaws(p)) return false;

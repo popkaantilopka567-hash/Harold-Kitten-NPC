@@ -23,6 +23,7 @@ import java.util.List;
 public class HaroldFleeGoal extends Goal {
     private final HaroldEntity h;
     private LivingEntity threat;
+    private Vec3 tntPos;
     private int checkCd, repathCd;
     private long lastLine = -10000;
 
@@ -46,6 +47,13 @@ public class HaroldFleeGoal extends Goal {
                 e -> e.isAlive() && e != h && (e instanceof Enemy));
         LivingEntity best = null;
         double bd = Double.MAX_VALUE;
+        // шипящий динамит рядом — бежать без разговоров
+        for (net.minecraft.world.entity.item.PrimedTnt tnt : h.level().getEntitiesOfClass(net.minecraft.world.entity.item.PrimedTnt.class,
+                h.getBoundingBox().inflate(7, 4, 7), e -> true)) {
+            tntPos = tnt.position();
+            return h;
+        }
+        tntPos = null;
         for (LivingEntity e : list) {
             double d = e.distanceTo(h);
             boolean scary;
@@ -65,6 +73,7 @@ public class HaroldFleeGoal extends Goal {
 
     /** Куда бежать: за спину игрока, если он рядом, иначе просто подальше. */
     private Vec3 destination() {
+        if (tntPos != null) return DefaultRandomPos.getPosAway(h, 12, 4, tntPos);
         ServerPlayer owner = h.getOwnerPlayer();
         if (owner != null && owner.level() == h.level() && owner.distanceTo(h) < 24 && owner.isAlive()) {
             Vec3 away = owner.position().subtract(threat.position()).multiply(1, 0, 1);
@@ -83,7 +92,7 @@ public class HaroldFleeGoal extends Goal {
         long now = h.level().getGameTime();
         if (now - lastLine > 300) {
             lastLine = now;
-            String g = threat instanceof Creeper ? "flee.creeper" : threat instanceof Warden ? "flee.warden"
+            String g = tntPos != null ? "fuse" : threat instanceof Creeper ? "flee.creeper" : threat instanceof Warden ? "flee.warden"
                     : h.getHealth() < h.getMaxHealth() * 0.3f ? "flee.weak" : "flee.mob";
             Talk.sayAngry(h, g, Talk.P.EVENT, "mob", com.harold.brain.WorldWatcher.mobName(threat));
         }
@@ -101,13 +110,14 @@ public class HaroldFleeGoal extends Goal {
             Vec3 d = destination();
             if (d != null) h.getNavigation().moveTo(d.x, d.y, d.z, 1.6);
         }
-        if (threat != null && h.distanceTo(threat) > 3) {
+        if (tntPos == null && threat != null && threat != h && h.distanceTo(threat) > 3) {
             h.getLookControl().setLookAt(threat, 30f, 30f); // оглядывается на погоню
         }
     }
 
     @Override
     public boolean canContinueToUse() {
+        if (tntPos != null) return !h.getNavigation().isDone();
         if (threat == null || !threat.isAlive() || threat.distanceTo(h) > 16) return false;
         if (threat instanceof Creeper c) return c.getSwellDir() > 0 || threat.distanceTo(h) < 4;
         if (h.brain.canFight() && !(threat instanceof Warden)) return false;

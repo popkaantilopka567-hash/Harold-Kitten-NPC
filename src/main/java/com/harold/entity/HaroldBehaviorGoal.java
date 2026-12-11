@@ -3,6 +3,7 @@ package com.harold.entity;
 import com.harold.brain.HaroldBrain;
 import com.harold.brain.HaroldBrain.Act;
 import com.harold.brain.HaroldManager;
+import com.harold.brain.Lines;
 import com.harold.brain.Mood;
 import com.harold.brain.Talk;
 import com.harold.brain.WorldWatcher;
@@ -138,7 +139,9 @@ public class HaroldBehaviorGoal extends Goal {
         if (sameLevel && !b.stay && act != Act.FOLLOW && act != Act.HIDE && act != Act.GO_TO
                 && act != Act.FLINCH && act != Act.GIFT && act != Act.PILLAR && act != Act.BED_SLEEP && act != Act.PICKUP) {
             double startFollow = switch (act) {
-                case NAP -> 11;
+                case NAP -> h.brain.isFainted() ? 999 : 11;
+                case EXAMINE, CRYSTAL, PICK_FLOWER, BERRIES -> 16;
+                case ASHORE -> 999;
                 case NAP_NEAR -> 16;
                 case SIT, GROOM, COZY, SHELTER -> 9;
                 case SULK -> 20;
@@ -199,6 +202,14 @@ public class HaroldBehaviorGoal extends Goal {
             case PILLAR -> tickPillar(owner, sameLevel);
             case BED_SLEEP -> tickBedSleep();
             case WORK -> tickWork(owner);
+            case YIELD -> tickYield();
+            case SURVEY -> tickSurvey();
+            case LISTEN -> tickListen();
+            case EXAMINE -> tickExamine();
+            case CRYSTAL -> tickCrystal();
+            case PICK_FLOWER -> tickPickFlower();
+            case BERRIES -> tickBerries();
+            case CROWD, ASHORE -> tickGoSpot();
         }
 
         tickStuck(owner, sameLevel, dist);
@@ -282,6 +293,15 @@ public class HaroldBehaviorGoal extends Goal {
             case PILLAR -> 300;
             case BED_SLEEP -> 2400;
             case WORK -> 6000;
+            case YIELD -> 25;
+            case SURVEY -> 70;
+            case LISTEN -> 60;
+            case EXAMINE -> 160;
+            case CRYSTAL -> 200;
+            case PICK_FLOWER -> 240;
+            case BERRIES -> 200;
+            case CROWD -> 60;
+            case ASHORE -> 200;
             default -> 40;
         };
     }
@@ -710,7 +730,9 @@ public class HaroldBehaviorGoal extends Goal {
     }
 
     private void tickBeg(ServerPlayer owner, double dist) {
-        if (owner == null || !(HaroldBrain.isFish(owner.getMainHandItem()) || HaroldBrain.isFish(owner.getOffhandItem()))) {
+        boolean ownerEating = owner != null && owner.isUsingItem()
+                && owner.getUseItem().has(net.minecraft.core.component.DataComponents.FOOD);
+        if (owner == null || !(ownerEating || HaroldBrain.isFish(owner.getMainHandItem()) || HaroldBrain.isFish(owner.getOffhandItem()))) {
             h.setSitting(false);
             if (owner != null && RNG.nextFloat() < 0.35f) Talk.say(h, "beg.gone", Talk.P.EVENT);
             enter(Act.IDLE, 0);
@@ -1057,6 +1079,18 @@ public class HaroldBehaviorGoal extends Goal {
     }
 
     private void handleUnreachable(ServerPlayer owner) {
+        var epr = h.brain.profile();
+        if (epr != null && epr.has(com.harold.brain.Skills.ENDER)) {
+            if (h.level() instanceof net.minecraft.server.level.ServerLevel sl) {
+                sl.sendParticles(net.minecraft.core.particles.ParticleTypes.PORTAL, h.getX(), h.getY() + 0.5, h.getZ(), 40, 0.3, 0.5, 0.3, 0.6);
+            }
+            HaroldManager.teleportNear(h, owner, true);
+            h.level().playSound(null, h.blockPosition(), net.minecraft.sounds.SoundEvents.ENDERMAN_TELEPORT,
+                    net.minecraft.sounds.SoundSource.NEUTRAL, 0.6f, 1.6f);
+            if (h.getRandom().nextFloat() < 0.4f) Talk.say(h, "skill.ender.blink", Talk.P.EVENT);
+            enter(Act.IDLE, 0);
+            return;
+        }
         double dy = owner.getY() - h.getY();
         double hd = owner.position().subtract(h.position()).horizontalDistance();
         if (dy > 1.2 && dy < 18 && hd < 6 && h.brain.hasBuildingBlock() && headroomClear()) {
@@ -1144,6 +1178,189 @@ public class HaroldBehaviorGoal extends Goal {
             b.stopJob(true);
             enter(Act.FOLLOW, 0);
         }
+    }
+
+    // =====================================================================
+    //   Новое из мода Бори: движение в мире
+    // =====================================================================
+
+    /** Уступает дорогу: игрок идёт прямо на него — отходит в сторону. */
+    private void tickYield() {
+        if (counter++ == 0) {
+            Vec3 from = h.brain.threatPos != null ? h.brain.threatPos : h.position();
+            Vec3 dir = h.position().subtract(from).multiply(1, 0, 1);
+            if (dir.lengthSqr() < 0.01) dir = new Vec3(1, 0, 0);
+            Vec3 side = new Vec3(-dir.z, 0, dir.x).normalize().scale(RNG.nextBoolean() ? 2.2 : -2.2);
+            Vec3 t = h.position().add(side);
+            BlockPos ok = randomSpotNear(BlockPos.containing(t), 1);
+            if (ok != null) h.getNavigation().moveTo(ok.getX() + 0.5, ok.getY(), ok.getZ() + 0.5, 1.2);
+            else h.getNavigation().moveTo(t.x, t.y, t.z, 1.2);
+        }
+        ServerPlayer owner = h.getOwnerPlayer();
+        if (owner != null) h.getLookControl().setLookAt(owner, 20f, 30f);
+        if (actTicks <= 0 || (counter > 5 && h.getNavigation().isDone())) enter(Act.IDLE, 0);
+    }
+
+    /** Новое место: останавливается и внимательно осматривается по сторонам. */
+    private void tickSurvey() {
+        h.getNavigation().stop();
+        if (--lookCd <= 0) {
+            lookCd = 14;
+            float yaw = h.yBodyRot + (phase++ % 2 == 0 ? 1 : -1) * (60f + RNG.nextFloat() * 60f);
+            lookTarget = h.getEyePosition().add(Vec3.directionFromRotation(-5f + RNG.nextFloat() * 10f, yaw).scale(8));
+        }
+        if (lookTarget != null) h.getLookControl().setLookAt(lookTarget.x, lookTarget.y, lookTarget.z, 12f, 30f);
+        if (actTicks <= 0) enter(Act.IDLE, 0);
+    }
+
+    /** Прислушивается: замирает, пригибается и смотрит туда, где кто-то шуршит. */
+    private void tickListen() {
+        h.getNavigation().stop();
+        Vec3 t = h.brain.threatPos;
+        if (counter++ == 0) h.setAnim(HaroldEntity.ANIM_SNIFF, 0);
+        if (t != null) h.getLookControl().setLookAt(t.x, t.y + 0.8, t.z, 15f, 30f);
+        h.setCrouch(counter > 10 && counter < 45);
+        if (actTicks <= 0) {
+            h.setCrouch(false);
+            enter(Act.IDLE, 0);
+        }
+    }
+
+    /** Разглядывает интересный блок: подходит вплотную, смотрит, обходит. */
+    private void tickExamine() {
+        if (spot == null) {
+            enter(Act.IDLE, 0);
+            return;
+        }
+        Vec3 c = Vec3.atCenterOf(spot);
+        double d = h.position().distanceTo(c);
+        if (!arrived) {
+            if (--repathCd <= 0) {
+                repathCd = 15;
+                h.getNavigation().moveTo(c.x, c.y - 0.5, c.z, 0.95);
+            }
+            if (d < 2.3 || (h.getNavigation().isDone() && counter++ > 20)) {
+                arrived = true;
+                counter = 0;
+                h.getNavigation().stop();
+                h.setAnim(HaroldEntity.ANIM_SNIFF, 50);
+            }
+        } else {
+            counter++;
+            // чуть обходит вокруг, чтобы рассмотреть с другой стороны
+            if (counter == 50) {
+                Vec3 around = c.add(new Vec3(h.getX() - c.x, 0, h.getZ() - c.z).normalize().yRot(1.4f).scale(1.8));
+                h.getNavigation().moveTo(around.x, h.getY(), around.z, 0.7);
+            }
+        }
+        h.getLookControl().setLookAt(c.x, c.y, c.z, 15f, 40f);
+        if (actTicks <= 0) enter(Act.IDLE, 0);
+    }
+
+    /** Играет с аметистовыми кристаллами: подходит и звенит по ним лапой. */
+    private void tickCrystal() {
+        if (spot == null || !h.level().getBlockState(spot).is(BlockTags.CRYSTAL_SOUND_BLOCKS) && !isCrystal(spot)) {
+            enter(Act.IDLE, 0);
+            return;
+        }
+        Vec3 c = Vec3.atCenterOf(spot);
+        if (h.position().distanceTo(c) > 1.9) {
+            if (--repathCd <= 0) {
+                repathCd = 12;
+                h.getNavigation().moveTo(c.x, c.y - 0.5, c.z, 1.0);
+            }
+        } else {
+            h.getNavigation().stop();
+            h.getLookControl().setLookAt(c.x, c.y, c.z, 20f, 40f);
+            if (++counter % 14 == 0) {
+                h.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
+                h.level().playSound(null, spot, net.minecraft.sounds.SoundEvents.AMETHYST_CLUSTER_HIT,
+                        net.minecraft.sounds.SoundSource.BLOCKS, 0.8f, 0.8f + RNG.nextFloat() * 0.6f);
+                if (counter == 14) Talk.say(h, "crystal.play", Talk.P.EVENT);
+            }
+            if (counter > 120) enter(Act.HOP, 30);
+        }
+        if (actTicks <= 0) enter(Act.IDLE, 0);
+    }
+
+    private boolean isCrystal(BlockPos p) {
+        BlockState st = h.level().getBlockState(p);
+        return st.is(net.minecraft.world.level.block.Blocks.AMETHYST_CLUSTER) || st.is(net.minecraft.world.level.block.Blocks.LARGE_AMETHYST_BUD)
+                || st.is(net.minecraft.world.level.block.Blocks.MEDIUM_AMETHYST_BUD) || st.is(net.minecraft.world.level.block.Blocks.AMETHYST_BLOCK);
+    }
+
+    /** Срывает цветок и несёт тебе. */
+    private void tickPickFlower() {
+        if (spot == null || !h.level().getBlockState(spot).is(BlockTags.SMALL_FLOWERS)) {
+            enter(Act.IDLE, 0);
+            return;
+        }
+        Vec3 c = Vec3.atBottomCenterOf(spot);
+        if (h.position().distanceTo(c) > 1.5) {
+            if (--repathCd <= 0) {
+                repathCd = 12;
+                h.getNavigation().moveTo(c.x, c.y, c.z, 1.05);
+            }
+            if (actTicks <= 0) enter(Act.IDLE, 0);
+            return;
+        }
+        h.getNavigation().stop();
+        if (h.level() instanceof net.minecraft.server.level.ServerLevel sl) {
+            BlockState st = sl.getBlockState(spot);
+            String path = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock()).getPath();
+            List<net.minecraft.world.item.ItemStack> drops = net.minecraft.world.level.block.Block.getDrops(st, sl, spot, null);
+            sl.destroyBlock(spot, false, h);
+            h.brain.haul.addAll(drops);
+            h.brain.flowerGift = true;
+            h.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
+            if (!drops.isEmpty()) h.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, drops.get(0).copy());
+            Talk.say(h, Lines.has("flower." + path) ? "flower." + path : "flower.generic", Talk.P.EVENT);
+        }
+        enter(Act.FOLLOW, 0);
+    }
+
+    /** Ест ягоды с куста, когда голодный. */
+    private void tickBerries() {
+        BlockState st = spot == null ? null : h.level().getBlockState(spot);
+        if (st == null || !(st.getBlock() instanceof net.minecraft.world.level.block.SweetBerryBushBlock)
+                || st.getValue(net.minecraft.world.level.block.SweetBerryBushBlock.AGE) < 2) {
+            enter(Act.IDLE, 0);
+            return;
+        }
+        Vec3 c = Vec3.atBottomCenterOf(spot);
+        if (h.position().distanceTo(c) > 1.7) {
+            if (--repathCd <= 0) {
+                repathCd = 12;
+                h.getNavigation().moveTo(c.x, c.y, c.z, 1.0);
+            }
+            if (actTicks <= 0) enter(Act.IDLE, 0);
+            return;
+        }
+        h.getNavigation().stop();
+        h.getLookControl().setLookAt(c.x, c.y, c.z, 20f, 40f);
+        if (++counter == 10) {
+            h.level().setBlock(spot, st.setValue(net.minecraft.world.level.block.SweetBerryBushBlock.AGE, 1), 2);
+            h.level().playSound(null, spot, net.minecraft.sounds.SoundEvents.SWEET_BERRY_BUSH_PICK_BERRIES,
+                    net.minecraft.sounds.SoundSource.BLOCKS, 1f, 1f);
+            h.brain.startEating(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.SWEET_BERRIES), 24);
+            h.brain.hunger = Math.max(0, h.brain.hunger - 30);
+            Talk.say(h, "berries.eat", Talk.P.EVENT);
+            enter(Act.IDLE, 0);
+        }
+    }
+
+    /** Просто дойти до точки (выбраться из толкучки, вылезти из воды). */
+    private void tickGoSpot() {
+        if (spot == null) {
+            enter(Act.IDLE, 0);
+            return;
+        }
+        if (--repathCd <= 0) {
+            repathCd = 10;
+            h.getNavigation().moveTo(spot.getX() + 0.5, spot.getY(), spot.getZ() + 0.5, act == Act.ASHORE ? 1.4 : 1.0);
+        }
+        boolean there = h.position().distanceTo(Vec3.atBottomCenterOf(spot)) < 1.3;
+        if (there || actTicks <= 0 || (act == Act.ASHORE && !h.isInWater() && counter++ > 10)) enter(Act.IDLE, 0);
     }
 
     private void tickBedSleep() {

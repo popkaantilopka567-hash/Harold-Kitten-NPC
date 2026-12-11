@@ -91,6 +91,7 @@ public final class ChatBrain {
         boolean many = p.server.getPlayerCount() > 1;
         if (!named && many && RNG.nextFloat() < 0.6f) return;
 
+        if (named && !h.isNapping() && h.getTarget() == null && b0(h)) h.brain.request(HaroldBrain.Act.STARE, 40);
         // работа и чары разбираются отдельно — там важны и глагол, и ресурс
         if (handleWork(p, h, msg, raw)) return;
 
@@ -287,6 +288,48 @@ public final class ChatBrain {
             HaroldManager.schedule(delay, () -> b.enchant(p, own));
             return true;
         }
+        if (msg.contains("почини") || msg.contains("починить") || msg.contains("отремонтируй") || msg.contains("подлатай")) {
+            boolean own = msg.contains("свою") || msg.contains("свой") || msg.contains("себе") || msg.contains("своё") || msg.contains("свое");
+            HaroldManager.schedule(delay, () -> b.repair(p, own));
+            return true;
+        }
+        if (msg.contains("где дом") || msg.contains("веди домой") || msg.contains("дорогу домой") || msg.contains("где база") || msg.contains("где кровать")) {
+            HaroldManager.schedule(delay, () -> Navigator.navigate(p, h, "home"));
+            return true;
+        }
+        if (msg.contains("где я умер") || msg.contains("где мои вещи") || msg.contains("где я сдох") || msg.contains("место смерти")) {
+            HaroldManager.schedule(delay, () -> Navigator.navigate(p, h, "death"));
+            return true;
+        }
+        if (msg.contains("где бастион") || msg.contains("найди бастион") || msg.contains("ищи бастион")) {
+            HaroldManager.schedule(delay, () -> Navigator.seek(p, h, "bastion"));
+            return true;
+        }
+        if (msg.contains("где крепость") || msg.contains("найди крепость") || msg.contains("ищи крепость") || msg.contains("где город")
+                || msg.contains("найди город") || msg.contains("где портал в энд") || msg.contains("где энд")) {
+            HaroldManager.schedule(delay, () -> Navigator.seek(p, h, null));
+            return true;
+        }
+        if (msg.contains("не трогай грядки") || msg.contains("не трогай урожай") || msg.contains("не собирай урожай")) {
+            b.farmAllowed = false;
+            reply(h, "farm.off", delay);
+            return true;
+        }
+        if (msg.contains("собирай урожай") || msg.contains("можешь собирать")) {
+            b.farmAllowed = true;
+            reply(h, "farm.on", delay);
+            return true;
+        }
+        if (msg.contains("не охоться") || msg.contains("не охоть") || msg.contains("не трогай куриц")) {
+            b.huntAllowed = false;
+            reply(h, "hunger.hunt_off", delay);
+            return true;
+        }
+        if (msg.contains("можешь охотиться") || msg.contains("охоться")) {
+            b.huntAllowed = true;
+            reply(h, "hunger.hunt_on", delay);
+            return true;
+        }
         if (msg.contains("не копай") || msg.contains("не майни") || msg.contains("хватит копать сам")) {
             b.autoMine = false;
             reply(h, "work.automine.off", delay);
@@ -383,6 +426,10 @@ public final class ChatBrain {
             return state.getBlock().getName().getString().toLowerCase();
         }
         return null;
+    }
+
+    private static boolean b0(HaroldEntity h) {
+        return h.brain.job == null && h.brain.pendingAct == null && h.brain.eatTicks == 0;
     }
 
     static boolean stemMatchPublic(String msg, String stem) {

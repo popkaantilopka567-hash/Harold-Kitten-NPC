@@ -65,7 +65,15 @@ public class HaroldEntity extends PathfinderMob implements GeoEntity {
             nav.setCanOpenDoors(true);
             nav.setCanFloat(true);
         }
+        // кошки обходят воду и огонь стороной
+        this.setPathfindingMalus(net.minecraft.world.level.pathfinder.PathType.WATER, 8.0f);
+        this.setPathfindingMalus(net.minecraft.world.level.pathfinder.PathType.WATER_BORDER, 2.0f);
+        this.setPathfindingMalus(net.minecraft.world.level.pathfinder.PathType.DANGER_FIRE, 16.0f);
+        this.setPathfindingMalus(net.minecraft.world.level.pathfinder.PathType.DAMAGE_FIRE, -1.0f);
+        this.setPathfindingMalus(net.minecraft.world.level.pathfinder.PathType.POWDER_SNOW, -1.0f);
     }
+
+    private float trackedFall;
 
     public static AttributeSupplier.Builder createAttributes() {
         return Mob.createMobAttributes()
@@ -89,6 +97,7 @@ public class HaroldEntity extends PathfinderMob implements GeoEntity {
     @Override
     protected void registerGoals() {
         this.goalSelector.addGoal(0, new FloatGoal(this));
+        this.goalSelector.addGoal(0, new HaroldEmergencyGoal(this));
         this.goalSelector.addGoal(1, new HaroldFleeGoal(this));
         this.goalSelector.addGoal(2, new MeleeAttackGoal(this, 1.35, true));
         this.goalSelector.addGoal(3, new HaroldBehaviorGoal(this));
@@ -222,6 +231,13 @@ public class HaroldEntity extends PathfinderMob implements GeoEntity {
             setSitting(false);
         }
         if (getAnim() == ANIM_GROOM && !getNavigation().isDone()) setAnim(ANIM_NONE, 0);
+        // падение: запоминаем высоту и реагируем на приземление
+        if (!onGround() && this.fallDistance > trackedFall) trackedFall = this.fallDistance;
+        if (onGround() && trackedFall > 0) {
+            float f = trackedFall;
+            trackedFall = 0;
+            if (!isKnocked()) brain.onLanded(f);
+        }
         if (isKnocked()) {
             clearFire();
             if (getY() < level().getMinBuildHeight() - 8) {

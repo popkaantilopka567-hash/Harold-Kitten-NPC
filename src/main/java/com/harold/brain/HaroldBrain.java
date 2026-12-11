@@ -2,6 +2,7 @@ package com.harold.brain;
 
 import com.harold.entity.HaroldEntity;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ItemParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
@@ -67,7 +68,8 @@ public class HaroldBrain {
     public enum Act {
         FOLLOW, IDLE, LOOK_AROUND, STARE, SNIFF, SIT, NAP, WANDER, CHASE, GROOM,
         SULK, HOP, CROUCH_GREET, BEG, HIDE, NAP_NEAR, GO_TO,
-        FLINCH, SHUFFLE, SHELTER, COZY, ZOOMIES, RUB, WATCH_POS, FISH_WATCH, HISS, GIFT, WAVE, STRETCH, EAT_DROPPED, PICKUP, PILLAR, BED_SLEEP, WORK
+        FLINCH, SHUFFLE, SHELTER, COZY, ZOOMIES, RUB, WATCH_POS, FISH_WATCH, HISS, GIFT, WAVE, STRETCH, EAT_DROPPED, PICKUP, PILLAR, BED_SLEEP, WORK,
+        YIELD, SURVEY, LISTEN, EXAMINE, CRYSTAL, PICK_FLOWER, BERRIES, CROWD, ASHORE
     }
 
     // отключка
@@ -171,6 +173,10 @@ public class HaroldBrain {
             }
         }
 
+        if (hunting && (h.getTarget() == null || !h.getTarget().isAlive())) {
+            if (h.getTarget() == null) Talk.say(h, "hunger.hunt_fail", Talk.P.EVENT);
+            hunting = false;
+        }
         // не гоняться за мобом на другом конце карты
         LivingEntity target = h.getTarget();
         if (target != null) {
@@ -179,6 +185,8 @@ public class HaroldBrain {
                     || (owner != null && owner.level() == h.level() && owner.distanceTo(h) > 24);
             if (tooFar) h.setTarget(null);
         }
+
+        tickBody(now);
 
         // спит в кровати, а хозяин уже встал — тоже встаёт
         if (h.isSleeping()) {
@@ -410,7 +418,7 @@ public class HaroldBrain {
         hearts(4);
     }
 
-    void startEating(ItemStack stack, int ticks) {
+    public void startEating(ItemStack stack, int ticks) {
         eating = stack;
         eatTicks = ticks;
         h.getNavigation().stop();
@@ -486,6 +494,7 @@ public class HaroldBrain {
     // ---------- толчки ----------
     public void onPushed(Player p) {
         long now = now();
+        notePush();
         if (now - lastPushReact < 15 || eatTicks > 0) return;
         boolean lounging = h.isSitting() || h.isNapping() || h.isShiftKeyDown();
         if (!lounging) {
@@ -657,6 +666,180 @@ public class HaroldBrain {
         hearts(3);
     }
 
+    // =====================================================================
+    //   Тело: усталость, вода, падения, замуровали (по мотивам мода Бори)
+    // =====================================================================
+    public float energy = 100f;
+    private boolean tiredMod, wasInWater;
+    private long faintUntil, lastPushTick = -1000, lastWaterLine = -10000, lastWalledCheck;
+    private int walledSecs, walledBreaks;
+    public boolean hunting, huntAllowed = true;
+    public long lastHuntDay = -10;
+
+    public boolean isFainted() {
+        return now() < faintUntil;
+    }
+
+    private void tickBody(long now) {
+        ServerPlayer owner = h.getOwnerPlayer();
+        // --- усталость ---
+        boolean resting = h.isNapping() || h.isSleeping() || h.isSitting();
+        if (resting) energy += h.isSleeping() || h.isNapping() ? 1.5f : 0.6f;
+        else if (h.isSprinting()) energy -= 0.35f;
+        else if (job != null) energy -= 0.25f;
+        else if (h.getNavigation().isInProgress()) energy -= 0.05f;
+        else energy += 0.15f;
+        if (h.level().isNight() && !resting) energy -= 0.03f;
+        energy = Math.max(0f, Math.min(100f, energy));
+        if (energy < 30f && !tiredMod) {
+            tiredMod = true;
+            speedMod(-0.15);
+            Talk.say(h, "tired", Talk.P.EVENT);
+        } else if (energy > 60f && tiredMod) {
+            tiredMod = false;
+            speedMod(0);
+            Talk.say(h, "tired.rested", Talk.P.EVENT);
+        }
+        if (energy < 6f && !isFainted() && !h.isNapping() && h.getTarget() == null) {
+            faintUntil = now + 500;
+            energy = 15f;
+            if (job != null) stopJob(false);
+            Talk.say(h, "faint", Talk.P.URGENT);
+            request(Act.NAP, 500);
+        }
+        if (tiredMod && !isFainted() && owner != null && WorldWatcher.afkTicks(owner) > 200 && !h.isNapping() && RNG.nextInt(30) == 0) {
+            Talk.say(h, "tired.rest", Talk.P.EVENT);
+            request(Act.NAP, 600);
+        }
+
+        // --- вода: кошки не любят ---
+        boolean inWater = h.isInWater();
+        if (inWater && !wasInWater && now - lastWaterLine > 600) {
+            lastWaterLine = now;
+            if (now - lastPushTick < 60) {
+                addAffection(-2);
+                setMood(Mood.GRUMPY, 1200);
+                Talk.sayAngry(h, "push.water", Talk.P.URGENT);
+            } else {
+                Talk.sayAngry(h, "water.in", Talk.P.EVENT);
+            }
+        }
+        if (!inWater && wasInWater && now - lastWaterLine > 100) {
+            lastWaterLine = now;
+            HaroldManager.schedule(10, () -> Talk.say(h, "water.out", Talk.P.EVENT));
+            h.level().playSound(null, h.blockPosition(), SoundEvents.WOLF_SHAKE, SoundSource.NEUTRAL, 0.6f, 1.5f);
+        }
+        if (inWater && (owner == null || !owner.isInWater()) && !(pendingAct == Act.ASHORE)) {
+            Vec3 land = HaroldManager.findSafeSpot(h.level(), h.blockPosition(), 1, 7);
+            if (land != null) request(Act.ASHORE, 200, BlockPos.containing(land), null);
+        }
+        wasInWater = inWater;
+
+        // --- замуровали: вокруг нет прохода ---
+        if (now - lastWalledCheck >= 20) {
+            lastWalledCheck = now;
+            if (isWalled()) {
+                walledSecs++;
+                if (walledSecs == 3) {
+                    boolean ownerNear = owner != null && owner.level() == h.level() && owner.distanceTo(h) < 8;
+                    Talk.sayAngry(h, ownerNear ? "walled.why" : "walled", Talk.P.URGENT);
+                }
+                if (walledSecs == 6) breakOut(owner);
+            } else {
+                walledSecs = 0;
+            }
+        }
+    }
+
+    private void speedMod(double v) {
+        var inst = h.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);
+        if (inst == null) return;
+        var id = com.harold.HaroldMod.id("tired");
+        inst.removeModifier(id);
+        if (v != 0) inst.addTransientModifier(new net.minecraft.world.entity.ai.attributes.AttributeModifier(id, v,
+                net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_MULTIPLIED_BASE));
+    }
+
+    private boolean isWalled() {
+        if (h.isKnocked() || h.isSleeping() || h.isInWater() || !h.onGround()) return false;
+        var level = h.level();
+        BlockPos p = h.blockPosition();
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            BlockPos q = p.relative(d);
+            if (level.getBlockState(q).getCollisionShape(level, q).isEmpty()
+                    && level.getBlockState(q.above()).getCollisionShape(level, q.above()).isEmpty()) return false;
+            BlockPos up = q.above(); // ступенька вверх
+            if (level.getBlockState(up).getCollisionShape(level, up).isEmpty()
+                    && level.getBlockState(up.above()).getCollisionShape(level, up.above()).isEmpty()
+                    && level.getBlockState(p.above(2)).getCollisionShape(level, p.above(2)).isEmpty()) return false;
+        }
+        return true;
+    }
+
+    /** Выбирается: ломает самый мягкий блок рядом (лапами или инструментом), а если никак — телепорт к хозяину. */
+    private void breakOut(ServerPlayer owner) {
+        if (!(h.level() instanceof ServerLevel level)) return;
+        walledBreaks++;
+        if (walledBreaks > 3 && owner != null) {
+            HaroldManager.teleportNear(h, owner, true);
+            Talk.say(h, "walled.tp", Talk.P.URGENT);
+            walledBreaks = 0;
+            return;
+        }
+        BlockPos p = h.blockPosition();
+        BlockPos best = null;
+        float bestHard = 999;
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            for (int dy = 0; dy <= 1; dy++) {
+                BlockPos q = p.relative(d).above(dy);
+                var st = level.getBlockState(q);
+                float hard = st.getDestroySpeed(level, q);
+                if (st.isAir() || hard < 0 || hard > 3f) continue;
+                if (hard < bestHard) {
+                    bestHard = hard;
+                    best = q;
+                }
+            }
+        }
+        if (best == null) {
+            if (owner != null) {
+                HaroldManager.teleportNear(h, owner, true);
+                Talk.say(h, "walled.tp", Talk.P.URGENT);
+            }
+            return;
+        }
+        BlockPos other = best.getY() == p.getY() ? best.above() : best.below();
+        level.destroyBlock(best, true, h);
+        var st2 = level.getBlockState(other);
+        if (!st2.isAir() && st2.getDestroySpeed(level, other) >= 0 && st2.getDestroySpeed(level, other) <= 3f) level.destroyBlock(other, true, h);
+        h.swing(InteractionHand.MAIN_HAND);
+        Talk.say(h, "walled.break", Talk.P.URGENT);
+        walledSecs = 0;
+    }
+
+    /** Приземлился после падения — на лапы, как и положено коту. */
+    public void onLanded(float fallDistance) {
+        if (h.isKnocked() || fallDistance < 4f) return;
+        h.getNavigation().stop();
+        request(Act.LOOK_AROUND, 25);
+        h.setAnim(HaroldEntity.ANIM_FLINCH, 8);
+        Talk.say(h, fallDistance > 12 ? "fall.land.big" : "fall.land", Talk.P.EVENT);
+    }
+
+    /** Взрыв рядом: пугается, прячется за хозяина, ушки прижаты. */
+    public void onBoom(Vec3 pos) {
+        if (h.isKnocked() || isFainted()) return;
+        threatPos = pos;
+        setMood(Mood.SCARED, 400);
+        h.standUp();
+        request(Act.HIDE, 140);
+        Talk.sayAngry(h, "boom", Talk.P.URGENT);
+    }
+
+    public void notePush() {
+        lastPushTick = now();
+    }
+
     // ---------- снаряжение и сумка ----------
     public ItemStack weapon = ItemStack.EMPTY;
     public final java.util.List<ItemStack> bag = new java.util.ArrayList<>();
@@ -806,6 +989,33 @@ public class HaroldBrain {
         Talk.say(h, any ? "gear.off" : "gear.none", Talk.P.REPLY);
     }
 
+    public void giveTo(ServerPlayer owner, ItemStack st) {
+        tossTo(owner, st);
+        h.swing(InteractionHand.MAIN_HAND);
+    }
+
+    /** Достаёт из сумки один кусок нормальной еды для хозяина (без гнили, яда и сырой рыбы-фугу). */
+    public ItemStack takeSnackForOwner() {
+        int best = -1, bestNut = -1;
+        for (int i = 0; i < bag.size(); i++) {
+            ItemStack st = bag.get(i);
+            var food = st.get(net.minecraft.core.component.DataComponents.FOOD);
+            if (food == null || !food.effects().isEmpty()) continue;
+            String path = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(st.getItem()).getPath();
+            if (path.equals("rotten_flesh") || path.equals("spider_eye") || path.equals("poisonous_potato") || path.equals("pufferfish")
+                    || path.equals("chorus_fruit") || path.equals("suspicious_stew")) continue;
+            if (food.nutrition() > bestNut) {
+                bestNut = food.nutrition();
+                best = i;
+            }
+        }
+        if (best < 0) return ItemStack.EMPTY;
+        ItemStack st = bag.get(best);
+        ItemStack one = st.split(1);
+        if (st.isEmpty()) bag.remove(best);
+        return one;
+    }
+
     private void tossTo(ServerPlayer owner, ItemStack st) {
         if (!(h.level() instanceof ServerLevel level) || st.isEmpty()) return;
         net.minecraft.world.entity.item.ItemEntity ie = new net.minecraft.world.entity.item.ItemEntity(
@@ -922,12 +1132,89 @@ public class HaroldBrain {
         }
     }
 
+    public boolean flowerGift;
+
     public void deliverHaul(ServerPlayer owner) {
         if (haul.isEmpty()) return;
         for (ItemStack st : haul) tossTo(owner, st);
         haul.clear();
         h.setAnim(HaroldEntity.ANIM_HAPPY, 25);
-        Talk.say(h, "work.deliver", Talk.P.REPLY);
+        if (flowerGift) {
+            restoreHand();
+            addAffection(2);
+            Talk.say(h, "flower.give", Talk.P.REPLY);
+        } else {
+            Talk.say(h, "work.deliver", Talk.P.REPLY);
+        }
+        flowerGift = false;
+    }
+
+    // ---------- Кузнец ----------
+    private long lastRepair = -10000;
+    public static final int REPAIR_COST = 3;
+    public boolean farmAllowed = true;
+
+    /** Починить предмет в руке игрока на треть прочности или всё своё снаряжение — за опыт. */
+    public void repair(ServerPlayer p, boolean ownGear) {
+        HaroldMemory.Profile pr = profile();
+        if (pr == null || !pr.has(Skills.SMITH)) {
+            Talk.say(h, "repair.noskill", Talk.P.REPLY);
+            return;
+        }
+        long now = now();
+        if (now - lastRepair < 200) {
+            Talk.say(h, "repair.cooldown", Talk.P.REPLY);
+            return;
+        }
+        boolean creative = p.getAbilities().instabuild;
+        java.util.List<ItemStack> targets = new java.util.ArrayList<>();
+        if (ownGear) {
+            if (weapon.isDamaged()) targets.add(weapon);
+            for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
+                ItemStack st = h.getItemBySlot(slot);
+                if (st.isDamaged()) targets.add(st);
+            }
+            for (ItemStack st : bag) if (st.isDamaged()) targets.add(st);
+            if (targets.isEmpty()) {
+                Talk.say(h, "repair.nothing_own", Talk.P.REPLY);
+                return;
+            }
+        } else {
+            ItemStack st = p.getMainHandItem();
+            if (st.isEmpty()) {
+                Talk.say(h, "repair.empty", Talk.P.REPLY);
+                return;
+            }
+            if (!st.isDamageableItem()) {
+                Talk.say(h, "repair.cant", Talk.P.REPLY, "item", st.getHoverName().getString().toLowerCase());
+                return;
+            }
+            if (!st.isDamaged()) {
+                Talk.say(h, "repair.full", Talk.P.REPLY);
+                return;
+            }
+            targets.add(st);
+        }
+        if (!creative && p.experienceLevel < REPAIR_COST) {
+            Talk.say(h, "repair.no_xp", Talk.P.REPLY, "n", String.valueOf(REPAIR_COST), "val", String.valueOf(p.experienceLevel));
+            return;
+        }
+        lastRepair = now;
+        if (!creative) p.giveExperienceLevels(-REPAIR_COST);
+        for (ItemStack st : targets) {
+            int fix = ownGear ? st.getMaxDamage() : Math.max(1, st.getMaxDamage() / 3);
+            st.setDamageValue(Math.max(0, st.getDamageValue() - fix));
+        }
+        if (ownGear) restoreHand();
+        h.swing(InteractionHand.MAIN_HAND);
+        h.setAnim(HaroldEntity.ANIM_WAVE, 30);
+        if (h.level() instanceof ServerLevel level) {
+            level.playSound(null, h.blockPosition(), net.minecraft.sounds.SoundEvents.ANVIL_USE, net.minecraft.sounds.SoundSource.NEUTRAL, 0.6f, 1.3f);
+            level.sendParticles(ParticleTypes.CRIT, p.getX(), p.getY() + 1, p.getZ(), 20, 0.3, 0.4, 0.3, 0.2);
+        }
+        Talk.say(h, ownGear ? "repair.done_own" : "repair.done", Talk.P.REPLY,
+                "item", targets.get(0).getHoverName().getString().toLowerCase());
+        Skills.addXp(h, pr, 2);
     }
 
     // ---------- Чародей ----------

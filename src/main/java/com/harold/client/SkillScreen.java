@@ -44,12 +44,12 @@ public class SkillScreen extends Screen {
             S_INNER = 0xFFE3E3E5, S_SHADOW = 0xFF58585A;
     private static final int TOOLTIP_BLUE = 0xFF2E6BE5;
     /** Цвет тега ветки: Боец — Warning, Следопыт — Primary, Друг — Notice, Мастер — Informative. */
-    private static final int[] TAG = {0xFFFF8080, 0xFF6CC349, 0xFFFFE866, 0xFF8CB3FF};
+    private static final int[] TAG = {0xFFFF8080, 0xFF6CC349, 0xFFFFE866, 0xFF8CB3FF, 0xFFD7A5FF};
     private static final ItemStack[] ICONS = {new ItemStack(Items.IRON_SWORD), new ItemStack(Items.SPYGLASS),
-            new ItemStack(Items.COD), new ItemStack(Items.IRON_PICKAXE)};
+            new ItemStack(Items.COD), new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.ENDER_PEARL)};
     private static final String[] BRANCH_DESC = {"Сила, броня и смелость", "Скорость, чутьё и ловкие лапы",
-            "Забота о тебе", "Работа: добыча, шахта и чары"};
-    private static final String[] ROMAN = {"I", "II", "III", "IV", "V"};
+            "Забота о тебе", "Работа: добыча, шахта, чары и ферма", "Ад и Энд: огонь, пиглины и бездна"};
+    private static final String[] ROMAN = {"I", "II", "III", "IV", "V", "VI"};
 
     // последние данные с сервера
     public static int level, xp, need = 30, points;
@@ -98,7 +98,14 @@ public class SkillScreen extends Screen {
         g.fill(0, 0, width, height, PAGE);
     }
 
+    private int tabTop, tabH = 26;
+
+    private boolean levelOk(Skills.Skill s) {
+        return !(s.branch() == 4 && s.tier() == 0 && level < Skills.ENDGAME_LEVEL);
+    }
+
     private boolean prereqOk(Skills.Skill s) {
+        if (!levelOk(s)) return false;
         for (Skills.Skill o : Skills.ALL) {
             if (o.branch() == s.branch() && o.tier() == s.tier() - 1 && !unlocked.contains(o.id())) return false;
         }
@@ -187,7 +194,9 @@ public class SkillScreen extends Screen {
 
         // вкладки веток
         int tabY = barY + 30;
-        int tabH = 26;
+        tabTop = tabY;
+        tabH = Mth.clamp((sy + sh - tabY) / Skills.BRANCHES.length, 18, 26);
+        int io = (tabH - 18) / 2, to = (tabH - 8) / 2;
         for (int b = 0; b < Skills.BRANCHES.length; b++) {
             int y = tabY + b * tabH;
             if (y + tabH > sy + sh) break;
@@ -197,14 +206,14 @@ public class SkillScreen extends Screen {
             g.fill(sx, y + tabH - 1, sideW, y + tabH, SIDEBAR_LINE);
             if (sel) g.fill(sx, y, sx + 2, y + tabH, TAG[b]);
             // иконка в рамке, как в референсе
-            g.fill(sx + 8, y + 4, sx + 26, y + 22, OUTLINE);
-            g.fill(sx + 9, y + 5, sx + 25, y + 21, 0xFF262627);
-            g.renderItem(ICONS[b], sx + 9, y + 5);
-            g.drawString(font, fit(Skills.BRANCHES[b], sideW - sx - 70), sx + 32, y + 9, TEXT, true);
+            g.fill(sx + 8, y + io, sx + 26, y + io + 18, OUTLINE);
+            g.fill(sx + 9, y + io + 1, sx + 25, y + io + 17, 0xFF262627);
+            g.renderItem(ICONS[b], sx + 9, y + io + 1);
+            g.drawString(font, fit(Skills.BRANCHES[b], sideW - sx - 70), sx + 32, y + to, TEXT, true);
             int done = 0, total = 0;
             for (Skills.Skill s : Skills.ALL) if (s.branch() == b) { total++; if (unlocked.contains(s.id())) done++; }
             String cnt = done + "/" + total;
-            g.drawString(font, cnt, sideW - 8 - font.width(cnt), y + 9, done == total ? TAG[1] : TEXT_MUTED, false);
+            g.drawString(font, cnt, sideW - 8 - font.width(cnt), y + to, done == total ? TAG[1] : TEXT_MUTED, false);
         }
 
         // ---------------- список навыков ----------------
@@ -243,7 +252,7 @@ public class SkillScreen extends Screen {
             int badge = 16;
             g.fill(rx - 1, y + 9, rx + badge + 1, y + 11 + badge, OUTLINE);
             g.fill(rx, y + 10, rx + badge, y + 10 + badge, un ? G_BODY : pre ? 0xFF58585A : 0xFF3A3B3C);
-            g.drawCenteredString(font, ROMAN[Math.min(s.tier(), 4)], rx + badge / 2, y + 14, un ? TEXT : TEXT_SUB);
+            g.drawCenteredString(font, ROMAN[Math.min(s.tier(), ROMAN.length - 1)], rx + badge / 2, y + 14, un ? TEXT : TEXT_SUB);
             // линия к следующей ступени
             if (s.tier() < branchSkills().size() - 1) {
                 g.fill(rx + badge / 2 - 1, y + 11 + badge, rx + badge / 2 + 1, y + rowH + 10, un ? G_BODY_HOVER : 0xFF5E5F61);
@@ -267,9 +276,11 @@ public class SkillScreen extends Screen {
                 heroButton(g, bx, by, btnW, btnH, "ОТКРЫТЬ · " + s.cost(), bh, bp);
                 buttons.add(new Object[]{s.id(), bx, by, btnW, btnH});
             } else {
-                String why = !pre ? "Закрыто" : "Нужно " + s.cost() + " оч.";
+                boolean lv = levelOk(s);
+                String why = !lv ? "С " + Skills.ENDGAME_LEVEL + " ур." : !pre ? "Закрыто" : "Нужно " + s.cost() + " оч.";
                 disabledButton(g, bx, by, btnW, btnH, why);
-                if (bh) hoverTip = !pre ? "Сначала открой «" + prereq(s).name() + "»" : "Не хватает очков навыков";
+                if (bh) hoverTip = !lv ? "Гарольд должен дорасти до " + Skills.ENDGAME_LEVEL + " уровня"
+                        : !pre && prereq(s) != null ? "Сначала открой «" + prereq(s).name() + "»" : "Не хватает очков навыков";
             }
             y += rowH;
             g.fill(contentX, y, contentX + rowW, y + 2, ROW_LINE);
@@ -365,12 +376,10 @@ public class SkillScreen extends Screen {
             return true;
         }
         // вкладки
-        int sx = 6, sy = headerH + 6;
-        int ph = Math.min(64, (sideW - sx - 16) / 2 + 14);
-        int tabY = sy + 8 + ph + 8 + 16 + 30;
+        int sx = 6;
         for (int b = 0; b < Skills.BRANCHES.length; b++) {
-            int y = tabY + b * 26;
-            if (mx >= sx && mx < sideW && my >= y && my < y + 26) {
+            int y = tabTop + b * tabH;
+            if (mx >= sx && mx < sideW && my >= y && my < y + tabH) {
                 if (branch != b) {
                     branch = b;
                     scroll = 0;

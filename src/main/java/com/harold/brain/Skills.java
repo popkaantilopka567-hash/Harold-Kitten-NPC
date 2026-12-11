@@ -23,14 +23,19 @@ import java.util.List;
 public final class Skills {
     public record Skill(String id, int branch, int tier, int cost, String name, String desc) {}
 
-    public static final String[] BRANCHES = {"Боец", "Следопыт", "Друг", "Мастер"};
-    public static final int[] BRANCH_COLORS = {0xFF6A55, 0x7BD88F, 0xFFC857, 0x6EC8FF};
-    public static final int MAX_TIERS = 5;
+    public static final String[] BRANCHES = {"Боец", "Следопыт", "Друг", "Мастер", "Странник"};
+    public static final int[] BRANCH_COLORS = {0xFF6A55, 0x7BD88F, 0xFFC857, 0x6EC8FF, 0xC77DFF};
+    public static final int MAX_TIERS = 6;
+    /** С какого уровня Гарольда открывается ветка Странника (Ад и Энд). */
+    public static final int ENDGAME_LEVEL = 8;
 
     public static final String CLAWS = "claws", HIDE = "hide", BRAVE = "brave", FURY = "fury";
     public static final String PAWS = "paws", CAT_EYES = "cat_eyes", TREASURE = "treasure", SOFT_PAWS = "soft_paws";
     public static final String PURR = "purr", FISHER = "fisher", POCKETS = "pockets", ANGEL = "angel";
     public static final String RECKLESS = "reckless", GATHERER = "gatherer", MINER = "miner", ENCHANTER = "enchanter";
+    public static final String GUARDIAN = "guardian", NAVIGATOR = "navigator", CARING = "caring", SMITH = "smith", FARMER = "farmer";
+    public static final String FIREPROOF = "fireproof", PIGLIN = "piglin", SEEKER = "seeker", FLAMEWARD = "flameward",
+            ENDER = "ender", VOIDGUARD = "voidguard";
 
     public static final List<Skill> ALL = List.of(
             new Skill(CLAWS, 0, 0, 1, "Острые когти", "+2 к урону Гарольда"),
@@ -38,20 +43,32 @@ public final class Skills {
             new Skill(BRAVE, 0, 2, 2, "Храбрость", "Дерётся с монстрами даже без оружия и брони (пока здоровья больше трети)"),
             new Skill(FURY, 0, 3, 2, "Ярость", "+3 к урону; когда тебя бьют, Гарольд ускоряется"),
             new Skill(RECKLESS, 0, 4, 3, "Безбашенность", "Нападает на всех монстров, которые напали на тебя, даже без брони и оружия. Больше не убегает"),
+            new Skill(GUARDIAN, 0, 5, 3, "Защитник", "Когда у тебя мало здоровья, Гарольд отвлекает монстров на себя"),
 
             new Skill(PAWS, 1, 0, 1, "Быстрые лапы", "+15% к скорости"),
             new Skill(CAT_EYES, 1, 1, 1, "Кошачьи глаза", "Ночью и под землёй подсвечивает монстров рядом с тобой"),
             new Skill(TREASURE, 1, 2, 2, "Нюх на сокровища", "Под землёй чует алмазы, изумруды и древние обломки рядом"),
             new Skill(SOFT_PAWS, 1, 3, 2, "Мягкие лапы", "Рядом с Гарольдом небольшие падения не наносят тебе урона"),
+            new Skill(NAVIGATOR, 1, 4, 2, "Внутренний компас", "«где дом» или «где я умер» — покажет направление, расстояние и дорожку из искр"),
 
             new Skill(PURR, 2, 0, 1, "Мурчалка", "Погладь Гарольда — получишь регенерацию"),
             new Skill(FISHER, 2, 1, 1, "Рыбак", "Когда ты рыбачишь рядом, тебе везёт на улов"),
             new Skill(POCKETS, 2, 2, 2, "Карманы", "Сумка Гарольда: 27 ячеек вместо 9"),
             new Skill(ANGEL, 2, 3, 2, "Ангел-хранитель", "Раз в день спасает тебя от смерти, а сам падает в отключку"),
+            new Skill(CARING, 2, 4, 2, "Заботливый", "Кормит тебя едой из сумки, когда ты голоден, и предупреждает, что броня или инструмент вот-вот сломаются"),
 
             new Skill(GATHERER, 3, 0, 1, "Добытчик", "Добывает ресурсы по просьбе в чате: дерево, землю, песок, гравий, глину, цветы, собирает вещи. Топор/лопату берёт из сумки"),
             new Skill(MINER, 3, 1, 2, "Копатель", "С киркой в сумке ходит с тобой в шахту и сам добывает руду, которую видит; по просьбе копает камень и нужную руду"),
-            new Skill(ENCHANTER, 3, 2, 2, "Чародей", "Зачаровывает предмет в твоей руке (Shift+ПКМ по нему или «зачаруй») или своё снаряжение на слабые чары за 5 уровней опыта")
+            new Skill(ENCHANTER, 3, 2, 2, "Чародей", "Зачаровывает предмет в твоей руке (Shift+ПКМ по нему или «зачаруй») или своё снаряжение на слабые чары за 5 уровней опыта"),
+            new Skill(SMITH, 3, 3, 2, "Кузнец", "«почини» — чинит предмет в твоей руке на треть прочности за 3 уровня опыта; «почини своё» — своё снаряжение"),
+            new Skill(FARMER, 3, 4, 2, "Фермер", "Сам собирает спелый урожай рядом с тобой и сажает заново. Урожай — в сумку. «не трогай грядки» — выключить"),
+
+            new Skill(FIREPROOF, 4, 0, 1, "Огнеупорная шерсть", "Гарольд не горит и не боится огня и лавы. Открывается с " + ENDGAME_LEVEL + " уровня"),
+            new Skill(PIGLIN, 4, 1, 1, "Свой среди пиглинов", "В Аду пиглины рядом с Гарольдом не злятся на тебя (если ты их сам не бил)"),
+            new Skill(SEEKER, 4, 2, 2, "Нюх на крепости", "«где крепость» / «где бастион» / «где город» — находит крепость Ада, бастион, город Энда или крепость Края с порталом"),
+            new Skill(FLAMEWARD, 4, 3, 2, "Огнеборец", "Если ты горишь или упал в лаву, Гарольд даёт тебе огнестойкость на 10 секунд (раз в 3 минуты)"),
+            new Skill(ENDER, 4, 4, 2, "Эндер-лапы", "Эндермены не злятся на тебя рядом с ним, а сам он телепортируется к тебе мгновенно вместо постройки столбика"),
+            new Skill(VOIDGUARD, 4, 5, 3, "Страж бездны", "Если ты падаешь в пустоту, Гарольд вытаскивает тебя на последнюю твёрдую землю (раз в 10 минут)")
     );
 
     private Skills() {}
@@ -68,6 +85,7 @@ public final class Skills {
     /** Можно ли открыть навык сейчас. */
     public static boolean canUnlock(HaroldMemory.Profile pr, Skill s) {
         if (pr.has(s.id) || pr.skillPoints < s.cost) return false;
+        if (s.branch == 4 && s.tier == 0 && pr.haroldLevel < ENDGAME_LEVEL) return false;
         for (Skill o : ALL) {
             if (o.branch == s.branch && o.tier == s.tier - 1 && !pr.has(o.id)) return false;
         }
@@ -129,6 +147,9 @@ public final class Skills {
         mod(h, Attributes.MAX_HEALTH, "skill_hide_hp", pr.has(HIDE) ? 10 : 0, AttributeModifier.Operation.ADD_VALUE);
         mod(h, Attributes.ARMOR, "skill_hide_armor", pr.has(HIDE) ? 2 : 0, AttributeModifier.Operation.ADD_VALUE);
         mod(h, Attributes.MOVEMENT_SPEED, "skill_paws", pr.has(PAWS) ? 0.15 : 0, AttributeModifier.Operation.ADD_MULTIPLIED_BASE);
+        boolean fp = pr.has(FIREPROOF);
+        h.setPathfindingMalus(net.minecraft.world.level.pathfinder.PathType.DANGER_FIRE, fp ? 0f : 16f);
+        h.setPathfindingMalus(net.minecraft.world.level.pathfinder.PathType.DAMAGE_FIRE, fp ? 0f : -1f);
         if (h.getHealth() > h.getMaxHealth()) h.setHealth(h.getMaxHealth());
     }
 
