@@ -276,10 +276,10 @@ public class SkillScreen extends Screen {
                 heroButton(g, bx, by, btnW, btnH, "ОТКРЫТЬ · " + s.cost(), bh, bp);
                 buttons.add(new Object[]{s.id(), bx, by, btnW, btnH});
             } else {
-                boolean lv = levelOk(s);
-                String why = !lv ? "С " + Skills.ENDGAME_LEVEL + " ур." : !pre ? "Закрыто" : "Нужно " + s.cost() + " оч.";
+                boolean levelValid = levelOk(s);
+                String why = !levelValid ? "С " + Skills.ENDGAME_LEVEL + " ур." : !pre ? "Закрыто" : "Нужно " + s.cost() + " оч.";
                 disabledButton(g, bx, by, btnW, btnH, why);
-                if (bh) hoverTip = !lv ? "Гарольд должен дорасти до " + Skills.ENDGAME_LEVEL + " уровня"
+                if (bh) hoverTip = !levelValid ? "Гарольд должен дорасти до " + Skills.ENDGAME_LEVEL + " уровня"
                         : !pre && prereq(s) != null ? "Сначала открой «" + prereq(s).name() + "»" : "Не хватает очков навыков";
             }
             y += rowH;
