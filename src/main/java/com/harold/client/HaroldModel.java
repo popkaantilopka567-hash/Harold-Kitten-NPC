@@ -17,7 +17,8 @@ public class HaroldModel extends PlayerModel<HaroldEntity> {
 
     @Override
     public void setupAnim(HaroldEntity e, float limbSwing, float limbSwingAmount, float age, float netHeadYaw, float headPitch) {
-        this.riding = e.isSitting() && !e.isKnocked();
+        // сидячая поза только когда он стоит на месте — никакой ходьбы сидя
+        this.riding = e.isSitting() && !e.isKnocked() && limbSwingAmount < 0.15f;
         this.crouching = e.isCrouching();
         super.setupAnim(e, limbSwing, limbSwingAmount, age, netHeadYaw, headPitch);
 
@@ -37,7 +38,7 @@ public class HaroldModel extends PlayerModel<HaroldEntity> {
             this.head.zRot = 0f;
         }
 
-        if (e.isSitting() && !e.isKnocked()) {
+        if (this.riding) {
             // лапки на коленках
             this.rightArm.xRot = -0.9f;
             this.leftArm.xRot = -0.9f;
@@ -47,6 +48,7 @@ public class HaroldModel extends PlayerModel<HaroldEntity> {
 
         switch (e.getAnim()) {
             case HaroldEntity.ANIM_GROOM -> {
+                if (!idle) break;
                 float lick = Mth.sin(age * 0.55f);
                 this.rightArm.xRot = -2.25f + lick * 0.18f;
                 this.rightArm.yRot = -0.5f;

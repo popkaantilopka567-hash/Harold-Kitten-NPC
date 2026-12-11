@@ -35,8 +35,7 @@ public final class SubtitleHud {
 
     private static final long APPEAR = 240, EXIT = 300, TYPE_DELAY = 90;
     private static final float CPS = 36f;           // букв в секунду
-    private static final int NAME_COLOR = 0xFFB45A;
-    private static final int TEXT_COLOR = 0xF2F2F2;
+        private static final int TEXT_COLOR = 0xF2F2F2;
 
     private static final Deque<Entry> QUEUE = new ArrayDeque<>();
     private static Entry current;
@@ -127,87 +126,80 @@ public final class SubtitleHud {
         Font font = mc.font;
         int sw = g.guiWidth();
         int sh = g.guiHeight();
+        if (e.lines == null) layout(e, font, Math.min(240, sw - 80));
 
-        if (e.lines == null) layout(e, font, Math.min(250, sw - 90));
-
-        // --- анимационные кривые ---
+        // --- кривые: всплытие снизу, уход вверх с растворением ---
         float appear = easeOutCubic(clamp01(t / (float) APPEAR));
         float exit = t > exitStart ? easeInCubic(clamp01((t - exitStart) / (float) e.exitDur)) : 0f;
         float alpha = appear * (1f - exit);
         if (alpha <= 0.02f) return;
-        float slide = (1f - appear) * 12f - exit * 10f;
-        float scale = (0.9f + 0.1f * appear) * (1f - 0.04f * exit);
+        float slide = (1f - appear) * 10f - exit * 8f;
 
-        int head = 20;
-        int pad = 6;
-        int gap = 6;
-        int lineH = 10;
-        String name = "Гарольд";
-        int contentW = Math.max(e.width, font.width(name));
-        int boxW = pad + head + gap + contentW + pad + 2;
-        int contentH = 10 + 1 + e.lines.size() * lineH;
-        int boxH = Math.max(head + 2, contentH) + pad * 2 - 2;
+        int head = 16, pad = 5, gap = 5, lineH = 10;
+        int boxW = pad + head + gap + e.width + pad;
+        int textH = e.lines.size() * lineH - 1;
+        int boxH = Math.max(head, textH) + pad * 2;
         int x = (sw - boxW) / 2;
-        int y = sh - 76 - boxH;
+        int y = sh - 74 - boxH;
 
         g.pose().pushPose();
-        float cx = x + boxW / 2f;
-        float cy = y + boxH / 2f;
-        g.pose().translate(cx, cy + slide, 0);
-        g.pose().scale(scale, scale, 1f);
-        g.pose().translate(-cx, -cy, 0);
-
-        // --- фон ---
+        g.pose().translate(0, slide, 0);
         RenderSystem.enableBlend();
-        int bg = argb(alpha * 0.74f, 14, 13, 18);
-        int edge = argb(alpha * 0.35f, 255, 190, 120);
-        roundedRect(g, x, y, boxW, boxH, bg);
-        g.fill(x + 2, y, x + boxW - 2, y + 1, edge);                  // тонкий светлый кант сверху
-        g.fill(x + 1, y + 4, x + 3, y + boxH - 4, argb(alpha, 255, 160, 70)); // акцентная полоска слева
 
-        // --- голова ---
+        // просто тёмный полупрозрачный прямоугольник
+        g.fill(x, y, x + boxW, y + boxH, argb(alpha * 0.62f, 0, 0, 0));
+
+        // --- голова: выпрыгивает при появлении и подпрыгивает, пока он говорит ---
         boolean typing = t < e.typingEnd();
-        float pop = easeOutBack(clamp01((t - 40) / 260f));
-        float bob = typing ? -Math.abs(Mth.sin(t / 75f)) * 2f : 0f;
-        float hx = x + pad + 2;
-        float hy = y + (boxH - head) / 2f + bob;
+        float pop = easeOutBack(clamp01((t - 30) / 280f));
+        float hop = 0f;
+        if (typing) {
+            float ph = (t % 300) / 300f;           // один прыжок на ~0.3 c
+            hop = -4f * (float) Math.sin(ph * Math.PI);
+        } else if (t - e.typingEnd() < 300) {
+            float ph = (t - e.typingEnd()) / 300f; // последний маленький прыжок
+            hop = -2f * (float) Math.sin(ph * Math.PI);
+        }
+        float hx = x + pad + head / 2f;
+        float hy = y + boxH / 2f + hop;
         g.pose().pushPose();
-        g.pose().translate(hx + head / 2f, hy + head / 2f, 0);
-        float hs = 0.6f + 0.4f * pop;
+        g.pose().translate(hx, hy, 0);
+        float hs = 0.5f + 0.5f * pop;
         g.pose().scale(hs, hs, 1f);
-        if (typing) g.pose().mulPose(com.mojang.math.Axis.ZP.rotationDegrees(Mth.sin(t / 110f) * 4f));
         g.pose().translate(-head / 2f, -head / 2f, 0);
         g.setColor(1f, 1f, 1f, alpha);
         g.blit(HEAD, 0, 0, head, head, 0f, 0f, 32, 32, 32, 32);
         g.setColor(1f, 1f, 1f, 1f);
         g.pose().popPose();
 
-        // --- текст ---
+        // --- текст: печатается по буквам, каждая новая буква "проявляется" ---
         int ai = (int) (alpha * 255f);
         if (ai > 8) {
-            int tx = x + pad + head + gap + 2;
-            int ty = y + pad;
-            if (contentH < head + 2) ty += (head + 2 - contentH) / 2;
-            g.drawString(font, name, tx, ty, (ai << 24) | NAME_COLOR, true);
-            int shown = typing ? Math.max(0, (int) ((t - TYPE_DELAY) * CPS / 1000f)) : Integer.MAX_VALUE;
-            int ly = ty + 11;
+            int tx = x + pad + head + gap;
+            int ty = y + (boxH - textH) / 2;
+            float shownF = typing ? Math.max(0f, (t - TYPE_DELAY) * CPS / 1000f) : Float.MAX_VALUE;
+            int ly = ty;
+            int done = 0;
             for (String line : e.lines) {
-                if (shown <= 0) break;
-                String part = line.length() <= shown ? line : line.substring(0, shown);
-                shown -= line.length();
+                if (done >= shownF) break;
+                int full = (int) Math.min(line.length(), shownF - done);
+                String part = line.substring(0, full);
                 g.drawString(font, part, tx, ly, (ai << 24) | TEXT_COLOR, true);
-                if (typing && shown < 0) {
-                    // мигающий курсор в конце печатаемой строки
-                    if ((t / 260) % 2 == 0) {
-                        int cxp = tx + font.width(part) + 1;
-                        g.fill(cxp, ly, cxp + 1, ly + 8, (ai << 24) | 0xFFB45A);
+                // следующая буква появляется плавно и чуть снизу
+                if (typing && full < line.length() && shownF - done - full > 0) {
+                    float frac = (float) (shownF - done - full);
+                    int ca = (int) (ai * frac);
+                    if (ca > 8) {
+                        String ch = String.valueOf(line.charAt(full));
+                        g.drawString(font, ch, tx + font.width(part), ly + Math.round((1f - frac) * 3f), (ca << 24) | TEXT_COLOR, true);
                     }
                 }
+                done += line.length();
                 ly += lineH;
             }
         }
-        g.pose().popPose();
         RenderSystem.disableBlend();
+        g.pose().popPose();
     }
 
     private static void layout(Entry e, Font font, int maxW) {
@@ -222,7 +214,7 @@ public final class SubtitleHud {
         e.width = w;
     }
 
-    private static void roundedRect(GuiGraphics g, int x, int y, int w, int h, int color) {
+    private static void unusedRoundedRect(GuiGraphics g, int x, int y, int w, int h, int color) {
         g.fill(x + 2, y, x + w - 2, y + h, color);
         g.fill(x + 1, y + 1, x + 2, y + h - 1, color);
         g.fill(x + w - 2, y + 1, x + w - 1, y + h - 1, color);

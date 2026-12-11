@@ -206,9 +206,7 @@ public class HaroldBehaviorGoal extends Goal {
     // =====================================================================
     private void enter(Act a, int duration) {
         if (a != Act.BED_SLEEP && h.isSleeping()) h.stopSleeping();
-        if (a != Act.SIT && a != Act.BEG && a != Act.SULK && a != Act.COZY && a != Act.SHELTER && a != Act.WATCH_POS) {
-            h.setSitting(false);
-        }
+        h.setSitting(false); // каждое новое занятие начинается стоя — сидеть он садится сам, когда дошёл
         if (a != Act.NAP && a != Act.NAP_NEAR && a != Act.COZY) h.setNapping(false);
         if (a != Act.GROOM && a != Act.CROUCH_GREET && a != Act.SNIFF && a != Act.HIDE && a != Act.HISS
                 && a != Act.CHASE && a != Act.FISH_WATCH) {
@@ -252,12 +250,12 @@ public class HaroldBehaviorGoal extends Goal {
         return switch (a) {
             case LOOK_AROUND -> 60 + RNG.nextInt(90);
             case STARE -> 50 + RNG.nextInt(60);
-            case SIT -> 100 + RNG.nextInt(140);
+            case SIT -> 60 + RNG.nextInt(80);
             case NAP -> 500 + RNG.nextInt(900);
             case NAP_NEAR -> 2400;
             case SNIFF -> 120 + RNG.nextInt(60);
             case WANDER -> 160;
-            case GROOM -> 70 + RNG.nextInt(70);
+            case GROOM -> 40 + RNG.nextInt(40);
             case CHASE -> 260;
             case SULK -> 1200;
             case HOP -> 60;
@@ -319,18 +317,18 @@ public class HaroldBehaviorGoal extends Goal {
             cozyCache = findCozy();
         }
 
-        int wLook = 30, wStare = 10, wSit = 4, wSniff = 13, wWander = 12, wGroom = 7;
+        int wLook = 34, wStare = 10, wSit = 2, wSniff = 13, wWander = 13, wGroom = 2;
         int wChase = prey != null ? 8 + b.boredom / 4 : 0;
         int wFish = fish != null ? 14 : 0;
         int wNap = 0, wCozy = cozyCache != null ? 10 : 0;
         int wZoom = 0, wRub = 0;
         if (ownerStill && dist < 4) wRub = 6 + Math.max(0, b.affection() / 10);
-        if (ownerStill) { wSit += 5; wLook += 8; }
-        if (ownerAfk) { wNap += 40; wSit += 5; wCozy *= 3; }
-        if (night) { wNap += 6; wSit += 2; wCozy += cozyCache != null ? 15 : 0; }
+        if (ownerStill) { wSit += 2; wLook += 8; }
+        if (ownerAfk) { wNap += 40; wSit += 2; wGroom += 2; wCozy *= 3; }
+        if (night) { wNap += 6; wSit += 1; wCozy += cozyCache != null ? 15 : 0; }
         if (b.mood == Mood.PLAYFUL || b.mood == Mood.HAPPY) { wChase *= 2; wWander += 8; wZoom = 6 + b.boredom / 10; wRub += 6; }
         if (b.boredom > 50 && !night) wZoom += 5;
-        if (b.mood == Mood.GRUMPY) { wSit += 5; wStare = 4; wRub = 0; wZoom = 0; }
+        if (b.mood == Mood.GRUMPY) { wSit += 2; wStare = 4; wRub = 0; wZoom = 0; }
         if (b.mood == Mood.SLEEPY) wNap += 30;
         if (b.stay) { wWander = 0; wChase = 0; wSniff = 4; wZoom = 0; wRub = 0; wFish = 0; }
         if (b.stay && owner != null && dist > 12) wStare = 0;
@@ -492,7 +490,7 @@ public class HaroldBehaviorGoal extends Goal {
         if (lookTarget != null) h.getLookControl().setLookAt(lookTarget.x, lookTarget.y, lookTarget.z, 5f, 20f);
         if (actTicks <= 0) {
             h.setSitting(false);
-            enter(RNG.nextFloat() < 0.3f ? Act.STRETCH : Act.IDLE, -1);
+            enter(RNG.nextFloat() < 0.2f ? Act.STRETCH : Act.IDLE, -1);
         }
     }
 
@@ -564,7 +562,7 @@ public class HaroldBehaviorGoal extends Goal {
     private void tickGroom() {
         h.getNavigation().stop();
         if (counter == 0) {
-            h.setSitting(RNG.nextFloat() < 0.2f);
+            h.setSitting(false);
             h.setAnim(HaroldEntity.ANIM_GROOM, actTicks);
         }
         counter++;
@@ -718,7 +716,7 @@ public class HaroldBehaviorGoal extends Goal {
             }
         } else {
             h.getNavigation().stop();
-            if (counter == 0 && RNG.nextFloat() < 0.4f) h.setSitting(true);
+            if (counter == 0 && RNG.nextFloat() < 0.15f) h.setSitting(true);
             if (h.getAnim() != HaroldEntity.ANIM_BEG) h.setAnim(HaroldEntity.ANIM_BEG, 400);
             if (++counter % 160 == 0) Talk.say(h, "beg", Talk.P.EVENT);
         }
@@ -810,7 +808,7 @@ public class HaroldBehaviorGoal extends Goal {
                 h.getNavigation().stop();
             }
         } else {
-            if (++counter == 100 && RNG.nextFloat() < 0.4f) h.setSitting(true);
+            if (++counter == 120 && RNG.nextFloat() < 0.15f) h.setSitting(true);
             if (--lookCd <= 0) {
                 lookCd = 40 + RNG.nextInt(40);
                 lookTarget = randomLook();
@@ -842,8 +840,8 @@ public class HaroldBehaviorGoal extends Goal {
             }
         } else {
             counter++;
-            if (counter < 80) {
-                h.setSitting(true);
+            if (counter < 60) {
+                h.setSitting(counter > 20);
                 h.getLookControl().setLookAt(c.x, c.y, c.z, 5f, 20f);
             } else {
                 h.setSitting(false);
@@ -913,7 +911,7 @@ public class HaroldBehaviorGoal extends Goal {
             }
         } else {
             h.getNavigation().stop();
-            if (counter++ == 60 && RNG.nextFloat() < 0.3f) h.setSitting(true);
+            if (counter++ == 80 && RNG.nextFloat() < 0.1f) h.setSitting(true);
         }
         h.getLookControl().setLookAt(c.x, c.y, c.z, 15f, 40f);
         if (actTicks <= 0) {

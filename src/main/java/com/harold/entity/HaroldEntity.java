@@ -180,6 +180,11 @@ public class HaroldEntity extends PathfinderMob {
         if (this.isDeadOrDying()) return;
         if (!HaroldManager.validate(this)) return;
         if (animTicks > 0 && --animTicks == 0) setAnim(ANIM_NONE, 0);
+        // защита от "ходьбы сидя": если двигается — сразу встаёт
+        if (isSitting() && (!getNavigation().isDone() || getDeltaMovement().horizontalDistanceSqr() > 0.0025)) {
+            setSitting(false);
+        }
+        if (getAnim() == ANIM_GROOM && !getNavigation().isDone()) setAnim(ANIM_NONE, 0);
         if (isKnocked()) {
             clearFire();
             if (getY() < level().getMinBuildHeight() - 8) {

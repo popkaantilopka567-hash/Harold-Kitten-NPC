@@ -29,7 +29,7 @@ public class HaroldRenderer extends HumanoidMobRenderer<HaroldEntity, HaroldMode
 
     @Override
     public void render(HaroldEntity entity, float yaw, float partialTicks, PoseStack poseStack, MultiBufferSource buffers, int light) {
-        if (entity.isSitting() && !entity.isKnocked()) {
+        if (entity.isSitting() && !entity.isKnocked() && entity.walkAnimation.speed() < 0.15f) {
             // опускаем на длину ног, чтобы сидел на земле, а не в воздухе
             poseStack.pushPose();
             poseStack.translate(0.0, -0.62 * entity.getScale(), 0.0);
